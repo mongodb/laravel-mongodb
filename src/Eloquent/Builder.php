@@ -19,6 +19,7 @@ use MongoDB\Builder\Type\QueryInterface;
 use MongoDB\Builder\Type\SearchOperatorInterface;
 use MongoDB\Driver\CursorInterface;
 use MongoDB\Laravel\Connection;
+use MongoDB\Laravel\Eloquent\Casts\ConvertsQueryValues;
 use MongoDB\Laravel\Helpers\FiltersEagerLoadedEmbeddedRelations;
 use MongoDB\Laravel\Helpers\QueriesRelationshipAggregates;
 use MongoDB\Laravel\Helpers\QueriesRelationships;
@@ -39,9 +40,11 @@ use function array_replace;
 use function array_values;
 use function assert;
 use function collect;
+use function explode;
 use function func_get_args;
 use function func_num_args;
 use function in_array;
+use function is_a;
 use function is_array;
 use function is_object;
 use function is_string;
@@ -69,6 +72,58 @@ class Builder extends EloquentBuilder
 
     /** @var list<string> */
     private array $relationAggregateFields = [];
+
+    /** @inheritdoc */
+    #[Override]
+    public function setModel(Model $model)
+    {
+        parent::setModel($model);
+
+        $this->registerKeyCasts();
+
+        return $this;
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function withCasts($casts)
+    {
+        parent::withCasts($casts);
+
+        $this->registerKeyCasts();
+
+        return $this;
+    }
+
+    private function registerKeyCasts(): void
+    {
+        if ($this->query instanceof MongoQueryBuilder) {
+            $this->query->setKeyCasts(self::getKeyCasts($this->model));
+        }
+    }
+
+    /**
+     * Where value converters for the attributes cast with a cast that converts query values
+     * (AsObjectId, AsBinaryUuid), so that queries on these attributes accept the string
+     * representation exposed by the model, like "_id" does.
+     *
+     * @return array<string, callable(mixed): mixed>
+     */
+    private static function getKeyCasts(Model $model): array
+    {
+        $keyCasts = [];
+
+        foreach ($model->getCasts() as $key => $castType) {
+            // Strip the cast parameters, e.g. "datetime:Y-m-d"
+            $castClass = explode(':', $castType, 2)[0];
+
+            if (is_a($castClass, ConvertsQueryValues::class, true)) {
+                $keyCasts[$key] = $castClass::convertQueryValue(...);
+            }
+        }
+
+        return $keyCasts;
+    }
 
     /**
      * The methods that should be returned from query builder.

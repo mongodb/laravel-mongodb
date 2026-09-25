@@ -141,6 +141,17 @@ class Builder extends BaseBuilder
     private ?Pipeline $pipeline = null;
 
     /**
+     * Converters applied to the where values of fields that the Eloquent model casts to a BSON key type
+     * (ObjectId or Binary UUID), indexed by field name. They extend the default conversion of "_id" fields.
+     *
+     * @var array<string, callable(mixed): mixed>
+     */
+    private array $keyCasts = [];
+
+    /** Operators whose value is a string pattern, never converted by key casts. */
+    private const KEY_CAST_PATTERN_OPERATORS = ['like', 'not like', 'regex', 'not regex'];
+
+    /**
      * Custom options to add to the query.
      *
      * @var array
@@ -1481,6 +1492,115 @@ class Builder extends BaseBuilder
         return new static($this->connection, $this->grammar, $this->processor);
     }
 
+    /**
+     * Convert the where values of the given fields to their native BSON key type, like "_id" values are.
+     *
+     * Field names are aliased like where columns, so "id" registers a converter for "_id".
+     *
+     * @param array<string, callable(mixed): mixed> $keyCasts Converter indexed by field name
+     *
+     * @return $this
+     */
+    public function setKeyCasts(array $keyCasts): static
+    {
+        $this->keyCasts = [];
+
+        foreach ($keyCasts as $field => $convert) {
+            $field = (string) array_key_first($this->grammar->prepareFieldsForQuery([$field => null]));
+
+            $this->keyCasts[$field] = $convert;
+        }
+
+        foreach ($this->nestedBuilders() as $nested) {
+            $nested->setKeyCasts($keyCasts);
+        }
+
+        return $this;
+    }
+
+    /** @return iterable<self> */
+    private function nestedBuilders(): iterable
+    {
+        foreach ($this->wheres as $where) {
+            if ($where['type'] === 'Nested' && $where['query'] instanceof self) {
+                yield $where['query'];
+            }
+        }
+    }
+
+    /**
+     * @internal
+     *
+     * @param array<string, mixed> $where
+     *
+     * @return array<string, mixed>
+     */
+    public function convertKeyCastValues(array $where): array
+    {
+        $convert = $this->keyCastConverter($where);
+
+        return $convert === null ? $where : self::withConvertedValues($where, $convert);
+    }
+
+    /** @param array<string, mixed> $where */
+    private function keyCastConverter(array $where): callable|null
+    {
+        if (! isset($where['column']) || $this->isPatternClause($where)) {
+            return null;
+        }
+
+        return $this->registeredKeyCast((string) $where['column']);
+    }
+
+    private function registeredKeyCast(string $column): callable|null
+    {
+        $column = (string) array_key_first($this->grammar->prepareFieldsForQuery([$column => null]));
+
+        return $this->keyCasts[$column] ?? null;
+    }
+
+    /** @param array<string, mixed> $where */
+    private function isPatternClause(array $where): bool
+    {
+        $operator = strtolower((string) ($where['operator'] ?? ''));
+        $operator = $this->conversion[$operator] ?? $operator;
+
+        return $where['type'] === 'Like' || in_array($operator, self::KEY_CAST_PATTERN_OPERATORS, true);
+    }
+
+    /**
+     * @param array<string, mixed>   $where
+     * @param callable(mixed): mixed $convert
+     *
+     * @return array<string, mixed>
+     */
+    private static function withConvertedValues(array $where, callable $convert): array
+    {
+        if (isset($where['values'])) {
+            $where['values'] = array_map($convert, $where['values']);
+
+            return $where;
+        }
+
+        if (isset($where['value'])) {
+            $where['value'] = $convert($where['value']);
+        }
+
+        return $where;
+    }
+
+    /**
+     * @return static
+     *
+     * @inheritdoc
+     */
+    #[Override]
+    public function forNestedWhere()
+    {
+        // Nested wheres target the same collection, so they convert the same fields.
+        return parent::forNestedWhere()->setKeyCasts($this->keyCasts);
+    }
+
     #[Override]
     public function runPaginationCountQuery($columns = ['*'])
     {
@@ -1721,14 +1841,21 @@ class Builder extends BaseBuilder
                 );
 
                 // Convert id's. The primary key rejects operator arrays; embedded ids keep operator queries.
-                if ($where['column'] === '_id' || str_ends_with($where['column'], '._id')) {
-                    $convert = $where['column'] === '_id' ? $this->convertKey(...) : $this->castKey(...);
+                // The check runs even when a key cast is registered, so a cast cannot bypass it.
+                if ($where['column'] === '_id') {
+                    self::assertKeyIsNotOperator($where['values'] ?? $where['value'] ?? null);
+                }
 
-                    if (isset($where['values'])) {
-                        $where['values'] = array_map($convert, $where['values']);
-                    } elseif (isset($where['value'])) {
-                        $where['value'] = $convert($where['value']);
-                    }
+                $convert = $this->keyCastConverter($where);
+
+                $isIdColumn = $where['column'] === '_id' || str_ends_with($where['column'], '._id');
+
+                if ($convert === null && $isIdColumn && $this->registeredKeyCast($where['column']) === null) {
+                    $convert = $where['column'] === '_id' ? $this->convertKey(...) : $this->castKey(...);
+                }
+
+                if ($convert !== null) {
+                    $where = self::withConvertedValues($where, $convert);
                 }
             }
 
