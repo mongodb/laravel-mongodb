@@ -16,6 +16,7 @@ use LogicException;
 use MongoDB\BSON\Regex;
 use MongoDB\BSON\UTCDateTime;
 use MongoDB\Builder\Stage;
+use MongoDB\Driver\ReadConcern;
 use MongoDB\Driver\ReadPreference;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Query\Builder;
@@ -113,6 +114,50 @@ class BuilderTest extends TestCase
         }
 
         $this->assertEquals($expected, $mql, var_export($mql, true));
+    }
+
+    #[DataProvider('provideQueryOptions')]
+    public function testOptionsAreForwardedToFindAndAggregate(array $options): void
+    {
+        $builder = $this->getBuilder()->where('foo', 'bar');
+
+        $this->assertSame($builder, $builder->options($options));
+
+        $expectedOptions = ['typeMap' => ['root' => 'object', 'document' => 'array'], ...$options];
+
+        $this->assertSame(
+            ['find' => [['foo' => 'bar'], $expectedOptions]],
+            $builder->toMql(),
+        );
+        $this->assertEquals(
+            [
+                'aggregate' => [
+                    [
+                        ['$match' => ['foo' => 'bar']],
+                        ['$group' => ['_id' => ['foo' => '$foo'], 'foo' => ['$last' => '$foo']]],
+                    ],
+                    $expectedOptions,
+                ],
+            ],
+            $builder->groupBy('foo')->toMql(),
+        );
+    }
+
+    public static function provideQueryOptions(): iterable
+    {
+        yield 'empty options' => [[]];
+        yield 'readConcern' => [['readConcern' => new ReadConcern(ReadConcern::LOCAL)]];
+        yield 'readPreference ' => [['readPreference' => new ReadPreference(ReadPreference::PRIMARY)]];
+        yield 'empty comment' => [['comment' => '']];
+        yield 'nonempty comment' => [['comment' => 'hello']];
+        yield 'maxTimeMS 2000' => [['maxTimeMS' => 2000]];
+        yield 'batchSize 2' => [['batchSize' => 2]];
+        yield 'allowDiskUse false' => [['allowDiskUse' => false]];
+        yield 'allowDiskUse true' => [['allowDiskUse' => true]];
+        yield 'collation strength 2' => [['collation' => ['locale' => 'en', 'strength' => 2]]];
+        yield 'hint by keys' => [['hint' => ['foo' => 1]]];
+        yield 'let integer' => [['let' => ['value' => 42]]];
+        yield 'custom typeMap' => [['typeMap' => ['root' => 'array', 'document' => 'object']]];
     }
 
     public static function provideQueryBuilderToMql(): iterable
@@ -1706,6 +1751,20 @@ class BuilderTest extends TestCase
         yield 'options' => [
             ['find' => [[], ['comment' => 'hello']]],
             fn (Builder $builder) => $builder->options(['comment' => 'hello']),
+        ];
+
+        yield 'options replaces previous options' => [
+            ['find' => [[], ['readConcern' => new ReadConcern(ReadConcern::MAJORITY)]]],
+            fn (Builder $builder) => $builder
+                ->options(['comment' => 'hello', 'readConcern' => new ReadConcern(ReadConcern::LOCAL)])
+                ->options(['readConcern' => new ReadConcern(ReadConcern::MAJORITY)]),
+        ];
+
+        yield 'empty options clears previous options' => [
+            ['find' => [[], []]],
+            fn (Builder $builder) => $builder
+                ->options(['readConcern' => new ReadConcern(ReadConcern::MAJORITY)])
+                ->options([]),
         ];
 
         yield 'readPreference' => [
