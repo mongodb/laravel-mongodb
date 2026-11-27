@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel\Tests;
 
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use InvalidArgumentException;
 use Mockery;
@@ -27,11 +30,16 @@ use MongoDB\Laravel\Tests\Models\Role;
 use MongoDB\Laravel\Tests\Models\Scoped;
 use MongoDB\Laravel\Tests\Models\Skill;
 use MongoDB\Laravel\Tests\Models\Soft;
+use MongoDB\Laravel\Tests\Models\SqlUser;
 use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 
 use function collect;
+use function restore_error_handler;
+use function set_error_handler;
+
+use const E_USER_DEPRECATED;
 
 class RelationsTest extends TestCase
 {
@@ -365,6 +373,111 @@ class RelationsTest extends TestCase
         self::assertSame([$client->cclient_id], $second->refresh()->cclient_ids);
     }
 
+    #[DataProvider('provideWritesWithPivotAttributes')]
+    public function testBelongsToManyDeprecatesPivotAttributes(Closure $write): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $client = Client::create(['name' => 'Pork Pies Ltd.']);
+
+        $deprecations = $this->collectDeprecations(fn () => $write($user->clients(), $client));
+
+        $this->assertCount(1, $deprecations);
+        $this->assertStringContainsString('[price]', $deprecations[0]);
+    }
+
+    public function testBelongsToManyDeprecatesOncePerRecordWithPivotAttributesInSync(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $first = Client::create(['name' => 'Pork Pies Ltd.']);
+        $second = Client::create(['name' => 'Buffet Bar Inc.']);
+
+        $deprecations = $this->collectDeprecations(fn () => $user->clients()->sync([
+            $first->id => ['price' => 200],
+            $second->id => ['price' => 300],
+            Client::create(['name' => 'Acme'])->id => [],
+        ]));
+
+        $this->assertCount(2, $deprecations);
+    }
+
+    public function testBelongsToManyStillAttachesWhenPivotAttributesAreIgnored(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $client = Client::create(['name' => 'Pork Pies Ltd.']);
+
+        $this->collectDeprecations(fn () => $user->clients()->attach($client, ['price' => 200]));
+
+        $this->assertSame([$client->id], $user->fresh()->client_ids);
+    }
+
+    public function testBelongsToManyAdvisesAnEmbeddedRelationForADocumentParent(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $client = Client::create(['name' => 'Pork Pies Ltd.']);
+
+        $deprecations = $this->collectDeprecations(fn () => $user->clients()->attach($client, ['price' => 200]));
+
+        $this->assertStringContainsString('embedsMany', $deprecations[0]);
+    }
+
+    public function testBelongsToManyDoesNotAdviseAnEmbeddedRelationForASqlParent(): void
+    {
+        $user = new SqlUser();
+        $skill = Skill::create(['name' => 'Laravel']);
+
+        $deprecations = $this->collectDeprecations(fn () => $user->skills()->attach($skill, ['level' => 3]));
+
+        $this->assertStringNotContainsString('embedsMany', $deprecations[0]);
+        $this->assertStringContainsString('a model of its own', $deprecations[0]);
+    }
+
+    public function testBelongsToManyDoesNotDeprecateWithoutPivotAttributes(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $client = Client::create(['name' => 'Pork Pies Ltd.']);
+
+        $deprecations = $this->collectDeprecations(fn () => $user->clients()->attach($client));
+
+        $this->assertSame([], $deprecations);
+    }
+
+    #[DataProvider('provideMorphToManyWritesWithPivotAttributes')]
+    public function testMorphToManyDeprecatesPivotAttributes(Closure $write): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $label = Label::create(['name' => 'ddd']);
+
+        $deprecations = $this->collectDeprecations(fn () => $write($user->labels(), $label));
+
+        $this->assertCount(1, $deprecations);
+        $this->assertStringContainsString('[price]', $deprecations[0]);
+    }
+
+    public static function provideMorphToManyWritesWithPivotAttributes(): iterable
+    {
+        yield 'attach' => [fn (MorphToMany $relation, Label $label) => $relation->attach($label, ['price' => 200])];
+        yield 'save' => [fn (MorphToMany $relation, Label $label) => $relation->save($label, ['price' => 200])];
+        yield 'create' => [fn (MorphToMany $relation) => $relation->create(['name' => 'Acme'], ['price' => 200])];
+        yield 'sync' => [fn (MorphToMany $relation, Label $label) => $relation->sync([$label->id => ['price' => 200]])];
+        yield 'syncWithPivotValues' => [fn (MorphToMany $relation, Label $label) => $relation->syncWithPivotValues([$label->id], ['price' => 200])];
+        yield 'updateExistingPivot' => [fn (MorphToMany $relation, Label $label) => $relation->updateExistingPivot($label->id, ['price' => 200])];
+    }
+
+    public function testMorphToManyDeprecatesOncePerRecordWithPivotAttributesInSync(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $first = Label::create(['name' => 'ddd']);
+        $second = Label::create(['name' => 'cqrs']);
+
+        $deprecations = $this->collectDeprecations(fn () => $user->labels()->sync([
+            $first->id => ['price' => 200],
+            $second->id => ['price' => 300],
+            Label::create(['name' => 'acme'])->id => [],
+        ]));
+
+        $this->assertCount(2, $deprecations);
+    }
+
     public function testBelongsToManySyncsABaseCollectionOfIds(): void
     {
         $user = User::create(['name' => 'John Doe']);
@@ -373,6 +486,35 @@ class RelationsTest extends TestCase
         $user->clients()->sync(collect([$client->id]));
 
         $this->assertSame([$client->id], $user->fresh()->client_ids);
+    }
+
+    public static function provideWritesWithPivotAttributes(): iterable
+    {
+        yield 'attach' => [fn (BelongsToMany $relation, Client $client) => $relation->attach($client, ['price' => 200])];
+        yield 'save' => [fn (BelongsToMany $relation, Client $client) => $relation->save($client, ['price' => 200])];
+        yield 'create' => [fn (BelongsToMany $relation) => $relation->create(['name' => 'Acme'], ['price' => 200])];
+        yield 'sync' => [fn (BelongsToMany $relation, Client $client) => $relation->sync([$client->id => ['price' => 200]])];
+        yield 'syncWithPivotValues' => [fn (BelongsToMany $relation, Client $client) => $relation->syncWithPivotValues([$client->id], ['price' => 200])];
+        yield 'updateExistingPivot' => [fn (BelongsToMany $relation, Client $client) => $relation->updateExistingPivot($client->id, ['price' => 200])];
+    }
+
+    /** @return list<string> */
+    private function collectDeprecations(Closure $callback): array
+    {
+        $deprecations = [];
+        set_error_handler(static function (int $errno, string $errstr) use (&$deprecations): bool {
+            $deprecations[] = $errstr;
+
+            return true;
+        }, E_USER_DEPRECATED);
+
+        try {
+            $callback();
+        } finally {
+            restore_error_handler();
+        }
+
+        return $deprecations;
     }
 
     public function testBelongsToManyAttachesExistingModels(): void
