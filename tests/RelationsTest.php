@@ -31,6 +31,8 @@ use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 
+use function collect;
+
 class RelationsTest extends TestCase
 {
     public function tearDown(): void
@@ -361,6 +363,16 @@ class RelationsTest extends TestCase
         self::assertSame([$second->cskill_id], $client->refresh()->cskill_ids);
         self::assertSame([], $first->refresh()->cclient_ids);
         self::assertSame([$client->cclient_id], $second->refresh()->cclient_ids);
+    }
+
+    public function testBelongsToManySyncsABaseCollectionOfIds(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $client = Client::create(['name' => 'Pork Pies Ltd.']);
+
+        $user->clients()->sync(collect([$client->id]));
+
+        $this->assertSame([$client->id], $user->fresh()->client_ids);
     }
 
     public function testBelongsToManyAttachesExistingModels(): void
