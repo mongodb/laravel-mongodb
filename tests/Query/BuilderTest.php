@@ -16,6 +16,7 @@ use LogicException;
 use MongoDB\BSON\Regex;
 use MongoDB\BSON\UTCDateTime;
 use MongoDB\Builder\Stage;
+use MongoDB\Collection as MongoCollection;
 use MongoDB\Driver\ReadPreference;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Query\Builder;
@@ -65,6 +66,22 @@ class BuilderTest extends TestCase
 
         // Compare with assertEquals because the query can contain BSON objects.
         $this->assertEquals($expected, $mql, var_export($mql, true));
+    }
+
+    public function testCountForwardsIndexHint(): void
+    {
+        $collection = $this->createMock(MongoCollection::class);
+        $collection->expects($this->once())
+            ->method('countDocuments')
+            ->with(['status' => 'active'], ['hint' => ['status' => 1]])
+            ->willReturn(3);
+
+        $builder = $this->getBuilder();
+        $builder->getConnection()->method('getCollection')->willReturn($collection);
+
+        $count = $builder->from('users')->where('status', 'active')->hint(['status' => 1])->count();
+
+        $this->assertSame(3, $count);
     }
 
     #[DataProvider('provideOrderedFieldsKeepingTheirPosition')]
@@ -1448,6 +1465,16 @@ class BuilderTest extends TestCase
                 ],
             ],
             fn (Builder $builder) => $builder->groupBy('foo'),
+        ];
+
+        yield 'groupBy with hint' => [
+            [
+                'aggregate' => [
+                    [['$group' => ['_id' => ['status' => '$status'], 'status' => ['$last' => '$status']]]],
+                    ['hint' => 'status_1'],
+                ],
+            ],
+            fn (Builder $builder) => $builder->groupBy('status')->hint('status_1'),
         ];
 
         yield 'groupBy with _id in select' => [
