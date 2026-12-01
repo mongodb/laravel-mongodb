@@ -23,6 +23,7 @@ use MongoDB\Laravel\Tests\Models\SqlUser;
 use MongoDB\Laravel\Tests\Models\Studio;
 use MongoDB\Laravel\Tests\Models\User;
 use PDOException;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class HybridRelationsTest extends TestCase
 {
@@ -382,6 +383,55 @@ class HybridRelationsTest extends TestCase
 
         self::assertInstanceOf(HasManyThrough::class, $user->filmsThroughDirectors());
         self::assertCount(0, $user->filmsThroughDirectors()->get());
+    }
+
+    /** @param list<string> $expected */
+    #[DataProvider('countThresholds')]
+    public function testHasCountThresholdOnHybridRelation(string $operator, int $count, array $expected)
+    {
+        Book::truncate();
+
+        SqlUser::create(['name' => 'none']);
+        $one = SqlUser::create(['name' => 'one']);
+        $two = SqlUser::create(['name' => 'two']);
+
+        Book::create(['title' => 'Dune', 'author_id' => $one->id]);
+        Book::create(['title' => 'Emma', 'author_id' => $two->id]);
+        Book::create(['title' => 'Ulysses', 'author_id' => $two->id]);
+
+        $names = SqlUser::has('books', $operator, $count)->orderBy('id')->pluck('name')->all();
+
+        self::assertSame($expected, $names);
+    }
+
+    public static function countThresholds(): iterable
+    {
+        $everyone = ['none', 'one', 'two'];
+
+        foreach (
+            [
+                ['>', 0, ['one', 'two']],
+                ['>=', 0, $everyone],
+                ['<', 0, []],
+                ['<=', 0, ['none']],
+                ['=', 0, ['none']],
+                ['!=', 0, ['one', 'two']],
+                ['>', 1, ['two']],
+                ['>=', 1, ['one', 'two']],
+                ['<', 1, ['none']],
+                ['<=', 1, ['none', 'one']],
+                ['=', 1, ['one']],
+                ['!=', 1, ['none', 'two']],
+                ['>', 2, []],
+                ['>=', 2, ['two']],
+                ['<', 2, ['none', 'one']],
+                ['<=', 2, $everyone],
+                ['=', 2, ['two']],
+                ['!=', 2, ['none', 'one']],
+            ] as [$operator, $count, $expected]
+        ) {
+            yield $operator . ' ' . $count => [$operator, $count, $expected];
+        }
     }
 
     public function testWithCountOnHybridRelationFails()
