@@ -17,11 +17,16 @@ use InvalidArgumentException;
 use LogicException;
 use MongoDB\BSON\Binary;
 use MongoDB\Laravel\Eloquent\Model as DocumentModel;
+use MongoDB\Laravel\Query\Builder as MongoQueryBuilder;
+use MongoDB\Laravel\Query\Projection;
 use MongoDB\Laravel\Relations\EmbedsOneOrMany;
 use MongoDB\Laravel\Relations\HasOneThrough;
 use MongoDB\Laravel\Relations\ThroughRelation;
+use Override;
 use Stringable;
 
+use function array_diff_key;
+use function array_key_exists;
 use function bin2hex;
 use function class_basename;
 use function count;
@@ -34,6 +39,7 @@ use function is_scalar;
 use function is_string;
 use function preg_replace;
 use function sprintf;
+use function str_replace;
 use function str_starts_with;
 use function strtolower;
 
@@ -48,10 +54,14 @@ use function strtolower;
  */
 trait QueriesRelationshipAggregates
 {
-    private const AGGREGATE_FUNCTIONS = ['count', 'exists', 'sum', 'avg', 'min', 'max'];
-
     /** @var array<string, array{name: string, function: string, column: string, parentKey: ?string, constraints: Closure}> */
     private array $withAggregates = [];
+
+    /** @var array<string, true> */
+    private array $embeddedDocumentAliases = [];
+
+    /** @var array<string, string> */
+    private array $narrowedAggregates = [];
 
     /** @inheritdoc */
     public function withAggregate($relations, $column, $function = null)
@@ -60,11 +70,11 @@ trait QueriesRelationshipAggregates
             return $this;
         }
 
-        if (! in_array($function, self::AGGREGATE_FUNCTIONS, true)) {
+        if (! in_array($function, RelationAggregate::FUNCTIONS, true)) {
             throw new InvalidArgumentException(sprintf(
                 'Aggregate function "%s" is not supported by MongoDB. Supported functions are: %s.',
                 $function ?? 'null',
-                implode(', ', self::AGGREGATE_FUNCTIONS),
+                implode(', ', RelationAggregate::FUNCTIONS),
             ));
         }
 
@@ -137,7 +147,7 @@ trait QueriesRelationshipAggregates
         $constraints($subQuery);
         $query = $subQuery->getQuery();
 
-        if ($query->wheres || $query->limit !== null || $query->offset !== null || $query->distinct) {
+        if ($query->limit !== null || $query->offset !== null || $query->distinct) {
             throw new LogicException(sprintf(
                 'Constraints on the embedded relation "%s" are not supported.',
                 $name,
@@ -153,7 +163,108 @@ trait QueriesRelationshipAggregates
             $this->hydrateAggregate($models, $alias, $aggregate);
         }
 
-        return parent::eagerLoadRelations($models);
+        $models = parent::eagerLoadRelations($models);
+        if ($this->embeddedDocumentAliases === []) {
+            return $models;
+        }
+
+        foreach ($models as $model) {
+            $model->setRawAttributes(array_diff_key($model->getAttributes(), $this->embeddedDocumentAliases));
+        }
+
+        return $models;
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function getModels($columns = ['*'])
+    {
+        $query = $this->getQuery();
+        if (! $query instanceof MongoQueryBuilder) {
+            return parent::getModels($columns);
+        }
+
+        $original = $this->query;
+        $this->query = clone $query;
+
+        try {
+            $this->shapeEmbeddedDocuments($this->query, (array) ($this->query->columns ?? $columns));
+
+            return parent::getModels($columns);
+        } finally {
+            $this->query = $original;
+        }
+    }
+
+    /** @param list<string> $columns */
+    private function shapeEmbeddedDocuments(MongoQueryBuilder $query, array $columns): void
+    {
+        $this->embeddedDocumentAliases = [];
+        $this->narrowedEmbeddedRelations = [];
+        $this->narrowedAggregates = [];
+
+        $selectionIsNarrowed = Projection::isInclusive($query->effectiveProjection($columns));
+
+        $this->narrowEagerLoadedEmbeddedRelations($query, $selectionIsNarrowed);
+        $this->narrowEmbeddedAggregates($query, $selectionIsNarrowed);
+        $this->projectEmbeddedDocumentsOfANarrowedSelection($query, $selectionIsNarrowed);
+    }
+
+    private function narrowEmbeddedAggregates(MongoQueryBuilder $query, bool $selectionIsNarrowed): void
+    {
+        foreach ($this->withAggregates as $alias => $aggregate) {
+            $relation = $this->getRelationWithoutConstraints($aggregate['name']);
+            if (! $relation instanceof EmbedsOneOrMany) {
+                continue;
+            }
+
+            $embedded = self::embeddedQuery($relation, $aggregate['constraints']);
+            if (! self::filtersTheDocuments($embedded)) {
+                continue;
+            }
+
+            $this->narrowedAggregates[$alias] = $this->narrowEmbeddedDocuments($query, $relation, $embedded, '__aggregate_' . $alias, $selectionIsNarrowed);
+        }
+    }
+
+    /**
+     * @param EloquentModel[]                                                                                 $models
+     * @param array{name: string, function: string, column: string, parentKey: ?string, constraints: Closure} $aggregate
+     */
+    private function hydrateEmbeddedAggregate(array $models, string $alias, array $aggregate, EmbedsOneOrMany $relation): void
+    {
+        $narrowed = $this->narrowedAggregates[$alias] ?? null;
+
+        foreach ($models as $model) {
+            $documents = $narrowed === null
+                ? self::embeddedDocumentsOf($model, $relation, $aggregate['name'])
+                : $model->{$aggregate['name']}()->hydrate(self::narrowedDocumentsOf($model, $narrowed));
+
+            $model->setAttribute($alias, self::aggregateValues($documents, $aggregate['function'], $aggregate['column']));
+        }
+    }
+
+    private function projectEmbeddedDocumentsOfANarrowedSelection(MongoQueryBuilder $query, bool $selectionIsNarrowed): void
+    {
+        if (! $selectionIsNarrowed || $query->groups) {
+            return;
+        }
+
+        foreach ($this->withAggregates as $aggregateAlias => $aggregate) {
+            $relation = $this->getRelationWithoutConstraints($aggregate['name']);
+            if (! $relation instanceof EmbedsOneOrMany || isset($this->narrowedAggregates[$aggregateAlias])) {
+                continue;
+            }
+
+            $alias = self::embeddedDocumentsAlias($relation);
+            $query->addInternalProjection($alias, '$' . $relation->getLocalKeyName());
+            $this->embeddedDocumentAliases[$alias] = true;
+        }
+    }
+
+    private static function embeddedDocumentsAlias(EmbedsOneOrMany $relation): string
+    {
+        return '__aggregated_' . str_replace('.', '_', $relation->getLocalKeyName());
     }
 
     /**
@@ -165,15 +276,8 @@ trait QueriesRelationshipAggregates
         // The relation is resolved for each execution to start from a query without constraints.
         $relation = $this->getRelationWithoutConstraints($aggregate['name']);
 
-        // Embedded documents are already part of the parent document, no query is needed.
         if ($relation instanceof EmbedsOneOrMany) {
-            foreach ($models as $model) {
-                $model->setAttribute($alias, self::aggregateValues(
-                    $model->{$aggregate['name']}()->getResults(),
-                    $aggregate['function'],
-                    $aggregate['column'],
-                ));
-            }
+            $this->hydrateEmbeddedAggregate($models, $alias, $aggregate, $relation);
 
             return;
         }
@@ -336,6 +440,20 @@ trait QueriesRelationshipAggregates
         ));
     }
 
+    private static function embeddedDocumentsOf(EloquentModel $model, EmbedsOneOrMany $relation, string $name): mixed
+    {
+        $attributes = $model->getAttributes();
+        $alias = self::embeddedDocumentsAlias($relation);
+        if (! array_key_exists($alias, $attributes)) {
+            return $model->{$name}()->getResults();
+        }
+
+        return $model->newInstance()
+            ->setRawAttributes([$relation->getLocalKeyName() => $attributes[$alias]])
+            ->{$name}()
+            ->getResults();
+    }
+
     private function getAggregateParentKey(Relation $relation): ?string
     {
         return match (true) {
@@ -352,7 +470,7 @@ trait QueriesRelationshipAggregates
     {
         if (isset($this->getQuery()->orders[$alias])) {
             throw new LogicException(sprintf(
-                'Ordering by the aggregated field "%s" is not supported, as it is computed after the documents are read. Sort the results with the collection method "sortBy" instead.',
+                'Ordering by the aggregated field "%s" is not supported, as it is computed after the documents are read. Sort on the relation with "orderByRelationAggregate()", or sort the results with the collection method "sortBy".',
                 $alias,
             ));
         }

@@ -40,7 +40,15 @@ class Connection extends BaseConnection
 {
     use ManagesTransactions;
 
+    private const WIRE_VERSION_FOR_RELATION_LOOKUP = 14;
+
+    private const WIRE_VERSION_FOR_DOCUMENTS_LOOKUP = 17;
+
     private static ?string $version = null;
+
+    private ?bool $supportsRelationLookup = null;
+
+    private ?bool $supportsDocumentsLookup = null;
 
     /**
      * The MongoDB database handler.
@@ -333,6 +341,8 @@ class Connection extends BaseConnection
 
         $this->commandSubscriber = null;
         $this->connection = null;
+        $this->supportsRelationLookup = null;
+        $this->supportsDocumentsLookup = null;
     }
 
     /**
@@ -474,6 +484,29 @@ class Connection extends BaseConnection
     public function getRenameEmbeddedIdField(): bool
     {
         return $this->renameEmbeddedIdField;
+    }
+
+    /**
+     * Supports the Filament bridge.
+     *
+     * @internal
+     */
+    public function supportsRelationLookup(): bool
+    {
+        return $this->supportsRelationLookup ??= $this->maxWireVersion() >= self::WIRE_VERSION_FOR_RELATION_LOOKUP;
+    }
+
+    /** @internal */
+    public function supportsDocumentsLookup(): bool
+    {
+        return $this->supportsDocumentsLookup ??= $this->maxWireVersion() >= self::WIRE_VERSION_FOR_DOCUMENTS_LOOKUP;
+    }
+
+    private function maxWireVersion(): int
+    {
+        $server = $this->getClient()->getManager()->selectServer(new ReadPreference(ReadPreference::PRIMARY_PREFERRED));
+
+        return (int) ($server->getInfo()['maxWireVersion'] ?? 0);
     }
 
     /**

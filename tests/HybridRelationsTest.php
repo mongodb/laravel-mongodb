@@ -279,6 +279,41 @@ class HybridRelationsTest extends TestCase
         $this->assertEquals(1, $check->skills->count());
     }
 
+    public function testHybridBelongsToManyNewUnattachedQuery()
+    {
+        $user = new SqlUser();
+        $user->fill(['name' => 'John Doe'])->save();
+
+        $attached = Skill::query()->create(['name' => 'Laravel']);
+        $unattached = Skill::query()->create(['name' => 'MongoDB']);
+
+        $user->skills()->attach($attached);
+
+        $names = $user->refresh()->skills()->newUnattachedQuery()->pluck('name')->all();
+
+        $this->assertSame([$unattached->name], $names);
+    }
+
+    public function testHybridBelongsToManyNewUnattachedQueryKeepsRelationConstraints()
+    {
+        $user = new SqlUser();
+        $user->fill(['name' => 'John Doe'])->save();
+
+        $attached = Skill::query()->create(['name' => 'Laravel']);
+        $unattached = Skill::query()->create(['name' => 'MongoDB']);
+        Skill::query()->create(['name' => 'PHP']);
+
+        $user->skills()->attach($attached);
+
+        $names = $user->refresh()->skills()
+            ->where('name', '!=', 'PHP')
+            ->newUnattachedQuery()
+            ->pluck('name')
+            ->all();
+
+        $this->assertSame([$unattached->name], $names);
+    }
+
     public function testQueryingHybridBelongsToManyRelationFails()
     {
         $user = new SqlUser();
@@ -395,6 +430,55 @@ class HybridRelationsTest extends TestCase
     {
         yield 'withCount' => ['withCount'];
         yield 'withExists' => ['withExists'];
+    }
+
+    /** @param list<string> $expected */
+    #[DataProvider('countThresholds')]
+    public function testHasCountThresholdOnHybridRelation(string $operator, int $count, array $expected)
+    {
+        Book::truncate();
+
+        SqlUser::create(['name' => 'none']);
+        $one = SqlUser::create(['name' => 'one']);
+        $two = SqlUser::create(['name' => 'two']);
+
+        Book::create(['title' => 'Dune', 'author_id' => $one->id]);
+        Book::create(['title' => 'Emma', 'author_id' => $two->id]);
+        Book::create(['title' => 'Ulysses', 'author_id' => $two->id]);
+
+        $names = SqlUser::has('books', $operator, $count)->orderBy('id')->pluck('name')->all();
+
+        self::assertSame($expected, $names);
+    }
+
+    public static function countThresholds(): iterable
+    {
+        $everyone = ['none', 'one', 'two'];
+
+        foreach (
+            [
+                ['>', 0, ['one', 'two']],
+                ['>=', 0, $everyone],
+                ['<', 0, []],
+                ['<=', 0, ['none']],
+                ['=', 0, ['none']],
+                ['!=', 0, ['one', 'two']],
+                ['>', 1, ['two']],
+                ['>=', 1, ['one', 'two']],
+                ['<', 1, ['none']],
+                ['<=', 1, ['none', 'one']],
+                ['=', 1, ['one']],
+                ['!=', 1, ['none', 'two']],
+                ['>', 2, []],
+                ['>=', 2, ['two']],
+                ['<', 2, ['none', 'one']],
+                ['<=', 2, $everyone],
+                ['=', 2, ['two']],
+                ['!=', 2, ['none', 'one']],
+            ] as [$operator, $count, $expected]
+        ) {
+            yield $operator . ' ' . $count => [$operator, $count, $expected];
+        }
     }
 
     public function testWithCountOnHybridRelationFails()

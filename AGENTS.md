@@ -18,6 +18,23 @@ The package runs on every MongoDB topology (standalone, replica set and sharded 
 supported server version. Do not assume a topology or a version, the same code must work on all of
 them.
 
+The Filament bridge is the one exception: its relationship lookups require MongoDB 5.1, because an
+indexable `$lookup` combines `localField`/`foreignField` with a `pipeline`, and only 5.1 accepts a
+sharded collection in `from`. Older servers reject the stage. Its lookups over an embedded relation
+need MongoDB 6.0, see below. Keep existing Eloquent calls such as
+`withCount()` off the lookup path, so they keep working on every server and topology. Matching the keys the Eloquent relation itself matches is the bar; a gap beyond it is an
+accepted trade-off when it is documented. The bridge exists only for Filament, so judge a review
+finding by whether Filament's own sort, search and filter calls can reach it. Decline a finding that
+needs hand-written raw MQL, such as a raw `$expr` or `options()`, when the code already fails with a
+clear message.
+
+Constraints on an embedded relation inside a query (`with()`, `withWhereHas()`, `withCount()` and the
+other aggregates, `load()`, `has()` with a count, `orderByRelationAggregate()` and
+`whereRelationAggregate()`) are the second exception: they need MongoDB 6.0, because the documents are
+read in the parent read with a `$lookup` that starts from `$documents`. Calls without a constraint
+never use it and run on every server. The stage runs after the sort, skip and limit of the parent
+query, with `Pipeline::addStageAfterPaging()`, so a page only narrows its own documents.
+
 When a Laravel feature cannot work on MongoDB, do not diverge silently: state the limitation, and
 prefer a change in Laravel or in a dependency when that unblocks a faithful implementation.
 
@@ -122,8 +139,9 @@ without an assertion or with output fails. Run with `php -d zend.assertions=1` t
 transaction with `#[TestWith]`.
 
 Some tests are conditional. `#[Group('atlas-search')]` needs Atlas or Atlas Local and is excluded by
-default. `TestCase::skipIfQEIsNotSupported()` and `skipIfSearchIndexManagementIsNotSupported()` skip
-when the server, the driver or the version does not support the feature. Transactions and Queryable
+default. `TestCase::skipIfQEIsNotSupported()`, `skipIfSearchIndexManagementIsNotSupported()` and
+`skipIfRelationLookupIsNotSupported()` skip when the server, the driver or the version does not
+support the feature. Transactions and Queryable
 Encryption need a replica set or a sharded cluster, not a standalone.
 
 ## Conventions
@@ -131,6 +149,11 @@ Encryption need a replica set or a sharded cluster, not a standalone.
 - `declare(strict_types=1)` in every file, and import functions with `use function`.
 - Follow the Doctrine coding standard enforced by `phpcs.xml.dist`.
 - Mark methods that override a parent with `#[Override]`.
+- Reuse before inventing. Look for the logic in this package, in Laravel, or in the driver before
+  writing array manipulation or string formatting of your own. Build MQL with the `mongodb/mongodb`
+  builders — `MongoDB\Builder\Stage`, `Expression`, `Accumulator`, `Pipeline` — instead of
+  hand-written arrays and operator strings; `Collection::aggregate()` accepts the builder stages
+  natively and encodes them itself.
 - Prefer `vendor/bin/phpcbf` and `vendor/bin/rector process` over manual edits for style and
   automated refactors. Exclude a phpcs sniff in `phpcs.xml.dist`, or add a rule in `rector.php`,
   only when the rule is buggy or makes the code less readable, and comment the reason.
@@ -145,16 +168,21 @@ Encryption need a replica set or a sharded cluster, not a standalone.
 
 A change is reviewed against the following standards, in rough order of priority.
 
-1. Backwards compatibility. The package follows SemVer, so a behaviour change goes to the next
-   minor branch, never to a patch branch, and is noted as a behaviour change in the release notes.
-   The documented and tested behaviour is a contract. A more restrictive behaviour is not a bug fix
-   unless it was only accidental.
+1. Backwards compatibility. The package follows SemVer, and the documented behaviour is the public
+   API. A change that breaks it goes to the next major branch and is labelled `breaking-change`,
+   new backwards-compatible behaviour goes to a minor branch, and bug fixes go to a patch branch.
+   Code that contradicts the documentation is a bug, so making it match is a bug fix, noted as a
+   behaviour change in the release notes. As project policy, tested behaviour is also treated as a
+   contract. A more restrictive behaviour is not a bug fix unless it was only accidental.
 2. Do not duplicate server validation. MongoDB and its drivers validate configuration and
    operators, and the server can widen what it accepts. Add a client-side check only to protect
    against something the server cannot, such as MQL injection.
 3. Follow Laravel. Reuse the parent Eloquent method instead of reimplementing it, align the
    generated MQL with the SQL Laravel produces for the same call, and do not add parameters to a
-   method that overrides a Laravel method.
+   method that overrides a Laravel method. When a change affects the input or output of the
+   user-facing API, run the same calls on a SQL model backed by SQLite (`SqlUser`, `SqlBook` and
+   `SqlRole` in `tests/Models/`) and compare the results, including edge cases such as an unsaved
+   parent or a relation instance passed instead of its name.
 4. Fail loudly. A public method that cannot express the requested constraint throws with a clear
    message instead of returning a query that matches the wrong documents. When a feature is not
    supported by the server version or the topology in use, let the server decide, then translate its
