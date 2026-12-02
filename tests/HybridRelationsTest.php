@@ -23,6 +23,7 @@ use MongoDB\Laravel\Tests\Models\SqlUser;
 use MongoDB\Laravel\Tests\Models\Studio;
 use MongoDB\Laravel\Tests\Models\User;
 use PDOException;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class HybridRelationsTest extends TestCase
 {
@@ -347,6 +348,53 @@ class HybridRelationsTest extends TestCase
 
         self::assertInstanceOf(HasManyThrough::class, $user->filmsThroughDirectors());
         self::assertCount(0, $user->filmsThroughDirectors()->get());
+    }
+
+    public function testHasOnThroughRelationWithSqlFarParent()
+    {
+        $withFilms = SqlUser::create(['name' => 'A24']);
+        Director::create(['name' => 'Ari Aster', 'studio_id' => $withFilms->id])
+            ->films()->create(['title' => 'Hereditary']);
+        Director::create(['name' => 'Robert Eggers', 'studio_id' => $withFilms->id])
+            ->films()->create(['title' => 'The Lighthouse']);
+
+        $withoutFilms = SqlUser::create(['name' => 'Blumhouse']);
+        Director::create(['name' => 'Jordan Peele', 'studio_id' => $withoutFilms->id]);
+
+        self::assertSame([$withFilms->id], SqlUser::has('filmsThroughDirectors')->pluck('id')->all());
+        self::assertSame([$withFilms->id], SqlUser::has('filmsThroughDirectors', '>=', 2)->pluck('id')->all());
+        self::assertSame([], SqlUser::has('filmsThroughDirectors', '>=', 3)->pluck('id')->all());
+        self::assertSame([$withoutFilms->id], SqlUser::doesntHave('filmsThroughDirectors')->pluck('id')->all());
+    }
+
+    public function testWhereHasOnThroughRelationWithSqlFarParent()
+    {
+        $user = SqlUser::create(['name' => 'A24']);
+        $director = Director::create(['name' => 'Ari Aster', 'studio_id' => $user->id]);
+        $director->films()->create(['title' => 'Hereditary']);
+
+        $query = fn (string $title) => SqlUser::whereHas(
+            'filmsThroughDirectors',
+            fn ($films) => $films->where('title', $title),
+        )->pluck('id')->all();
+
+        self::assertSame([$user->id], $query('Hereditary'));
+        self::assertSame([], $query('Midsommar'));
+    }
+
+    #[DataProvider('aggregatesOfThroughRelation')]
+    public function testAggregatingThroughRelationWithSqlFarParentFails(string $method)
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Aggregating the hybrid through relation to [MongoDB\Laravel\Tests\Models\Film] from a SQL model is not supported');
+
+        SqlUser::query()->{$method}('filmsThroughDirectors')->get();
+    }
+
+    public static function aggregatesOfThroughRelation(): iterable
+    {
+        yield 'withCount' => ['withCount'];
+        yield 'withExists' => ['withExists'];
     }
 
     public function testWithCountOnHybridRelationFails()
