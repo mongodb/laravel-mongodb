@@ -168,10 +168,12 @@ Encryption need a replica set or a sharded cluster, not a standalone.
 
 A change is reviewed against the following standards, in rough order of priority.
 
-1. Backwards compatibility. The package follows SemVer, so a behaviour change goes to the next
-   minor branch, never to a patch branch, and is noted as a behaviour change in the release notes.
-   The documented and tested behaviour is a contract. A more restrictive behaviour is not a bug fix
-   unless it was only accidental.
+1. Backwards compatibility. The package follows SemVer, and the documented behaviour is the public
+   API. A change that breaks it goes to the next major branch and is labelled `breaking-change`,
+   new backwards-compatible behaviour goes to a minor branch, and bug fixes go to a patch branch.
+   Code that contradicts the documentation is a bug, so making it match is a bug fix, noted as a
+   behaviour change in the release notes. As project policy, tested behaviour is also treated as a
+   contract. A more restrictive behaviour is not a bug fix unless it was only accidental.
 2. Do not duplicate server validation. MongoDB and its drivers validate configuration and
    operators, and the server can widen what it accepts. Add a client-side check only to protect
    against something the server cannot, such as MQL injection.
