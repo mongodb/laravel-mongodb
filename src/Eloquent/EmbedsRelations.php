@@ -45,7 +45,7 @@ trait EmbedsRelations
             $foreignKey = Str::snake(class_basename($this));
         }
 
-        $query = $this->newQuery();
+        $query = $this->newQueryWithoutRelationships();
 
         $instance = new $related();
 
@@ -79,7 +79,7 @@ trait EmbedsRelations
             $foreignKey = Str::snake(class_basename($this));
         }
 
-        $query = $this->newQuery();
+        $query = $this->newQueryWithoutRelationships();
 
         $instance = new $related();
 
