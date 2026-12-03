@@ -154,6 +154,12 @@ Encryption need a replica set or a sharded cluster, not a standalone.
   builders — `MongoDB\Builder\Stage`, `Expression`, `Accumulator`, `Pipeline` — instead of
   hand-written arrays and operator strings; `Collection::aggregate()` accepts the builder stages
   natively and encodes them itself.
+- Mark every parameter that is sent to the server as query structure with `@psalm-taint-sink nosql`,
+  so Psalm reports untrusted input that reaches a filter, an update document or a pipeline. Do not
+  mark `$options`, documents to insert or replace, field or collection names, or a value the builder
+  always wraps under `$eq`, as `whereIn()` and `whereBetween()` do. Keep the sink on `where()`'s
+  `$value` because the operator decides whether the value is wrapped, and on `upsert()`'s `$values`
+  because its `$uniqueBy` values become the `updateOne` filter.
 - Prefer `vendor/bin/phpcbf` and `vendor/bin/rector process` over manual edits for style and
   automated refactors. Exclude a phpcs sniff in `phpcs.xml.dist`, or add a rule in `rector.php`,
   only when the rule is buggy or makes the code less readable, and comment the reason.
@@ -216,6 +222,11 @@ the Laravel source, and prefer a concrete suggestion.
 - A `$`-prefixed key is an update operator, not an attribute. `DocumentModel::setAttribute()` rejects
   it with a `MassAssignmentException`, so `fill()`, `forceFill()` and direct assignment cannot be
   used to run an operator update. Use `Query\Builder::update()` instead.
+- The `nosql` taint sinks on `MongoDB\Laravel\Query\Builder` are reached only when Psalm resolves the
+  call to that class. `Model::where()` and `DB::table()` resolve to Illuminate's builders, whose
+  Psalm stubs carry only `sql` sinks, and `whereRaw()` is reported as `TaintedSql`, not
+  `TaintedNosql`. `DocumentModel::push()` takes `func_get_args()`, so it cannot be annotated.
+  Covering these paths needs a Psalm stub or a change in `psalm-plugin-laravel`.
 
 ## Keeping this file current
 
