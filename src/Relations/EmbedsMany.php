@@ -338,6 +338,7 @@ class EmbedsMany extends EmbedsOneOrMany
             $page,
             [
                 'path' => Paginator::resolveCurrentPath(),
+                'pageName' => $pageName,
             ],
         );
     }

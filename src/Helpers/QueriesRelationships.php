@@ -494,7 +494,9 @@ trait QueriesRelationships
     /** @return bool */
     protected function isAcrossConnections(Relation $relation)
     {
-        return $relation->getParent()->getConnectionName() !== $relation->getRelated()->getConnectionName();
+        $parent = $relation instanceof ThroughRelation ? $this->getModel() : $relation->getParent();
+
+        return $parent->getConnectionName() !== $relation->getRelated()->getConnectionName();
     }
 
     /**
@@ -517,12 +519,7 @@ trait QueriesRelationships
             $hasQuery->callScope($callback);
         }
 
-        // If the operator is <, <= or !=, we will use whereNotIn.
-        $not = in_array($operator, ['<', '<=', '!=']);
-        // If we are comparing to 0, we need an additional $not flip.
-        if ($count === 0) {
-            $not = ! $not;
-        }
+        $matchesWithoutRelated = $this->occurrencesMatch(0, $operator, $count);
 
         $relations = match (true) {
             $relation instanceof MorphToMany => $relation->getInverse() ?
@@ -532,9 +529,9 @@ trait QueriesRelationships
             default => $hasQuery->pluck($this->getHasCompareKey($relation))
         };
 
-        $relatedIds = $this->getConstrainedRelatedIds($relations, $operator, $count);
+        $relatedIds = $this->getConstrainedRelatedIds($relations, $operator, $count, $matchesWithoutRelated);
 
-        return $this->whereIn($this->getRelatedConstraintKey($relation), $relatedIds, $boolean, $not);
+        return $this->whereIn($this->getRelatedConstraintKey($relation), $relatedIds, $boolean, $matchesWithoutRelated);
     }
 
     /**
@@ -605,28 +602,27 @@ trait QueriesRelationships
      *
      * @return array
      */
-    protected function getConstrainedRelatedIds($relations, $operator, $count)
+    protected function getConstrainedRelatedIds($relations, $operator, $count, bool $unmatchedOnly = false)
     {
         $ids = $relations instanceof Collection ? $relations->flatten() : collect($relations);
 
         return $ids
             ->groupBy(static fn (mixed $id): ?string => BsonValueKey::of($id))
-            ->filter(fn (Collection $occurrences): bool => $this->occurrenceMatches($occurrences->count(), $operator, $count))
+            ->filter(fn (Collection $occurrences): bool => $this->occurrencesMatch($occurrences->count(), $operator, $count) !== $unmatchedOnly)
             ->map(static fn (Collection $occurrences): mixed => $occurrences->first())
             ->values()
             ->all();
     }
 
-    private function occurrenceMatches(int $occurrences, string $operator, int $count): bool
+    private function occurrencesMatch(int $occurrences, string $operator, int $count): bool
     {
-        if ($count === 0) {
-            return true;
-        }
-
         return match ($operator) {
-            '>=', '<' => $occurrences >= $count,
-            '>', '<=' => $occurrences > $count,
-            '=', '!=' => $occurrences === $count,
+            '>' => $occurrences > $count,
+            '>=' => $occurrences >= $count,
+            '<' => $occurrences < $count,
+            '<=' => $occurrences <= $count,
+            '=' => $occurrences === $count,
+            '!=' => $occurrences !== $count,
             default => false,
         };
     }
