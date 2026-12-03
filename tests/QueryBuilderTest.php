@@ -108,6 +108,67 @@ class QueryBuilderTest extends TestCase
         $this->assertCount(1, $users);
     }
 
+    public function testGetWithSortLimitAndSkipOptions(): void
+    {
+        DB::table('users')->insert([
+            ['_id' => 1, 'name' => 'Charlie'],
+            ['_id' => 2, 'name' => 'Alice'],
+            ['_id' => 3, 'name' => 'David'],
+            ['_id' => 4, 'name' => 'Bob'],
+        ]);
+
+        $users = User::orderBy('id')
+            ->options(['sort' => ['name' => 1], 'skip' => 1, 'limit' => 2])
+            ->get();
+
+        $this->assertSame(['Bob', 'Charlie'], $users->pluck('name')->all());
+    }
+
+    public static function provideGetProjectionOptions(): iterable
+    {
+        yield 'include name' => [['name' => 1, '_id' => 0], ['name' => 'John Doe']];
+        yield 'exclude age' => [['age' => 0, '_id' => 0], ['foo' => 'bar', 'name' => 'John Doe']];
+    }
+
+    #[DataProvider('provideGetProjectionOptions')]
+    public function testGetWithProjectionOption(array $projection, array $expectedAttributes): void
+    {
+        DB::table('users')->insert([
+            ['foo' => 'baz', 'name' => 'Jane Doe', 'age' => 20],
+            ['foo' => 'bar', 'name' => 'John Doe', 'age' => 25],
+        ]);
+
+        $users = DB::table('users')->where('foo', 'bar')->options(['projection' => $projection])->get();
+
+        $this->assertSame([$expectedAttributes], $users->map(static fn ($user) => (array) $user)->all());
+    }
+
+    public static function provideGetCollationOptions(): iterable
+    {
+        yield 'strength one' => [1, ['cafe', 'café', 'CAFE', 'CAFÉ']];
+        yield 'strength two' => [2, ['café', 'CAFÉ']];
+        yield 'strength three' => [3, ['café']];
+    }
+
+    #[DataProvider('provideGetCollationOptions')]
+    public function testGetWithCollationOption(int $strength, array $expectedNames): void
+    {
+        DB::table('users')->insert([
+            ['_id' => 1, 'name' => 'cafe'],
+            ['_id' => 2, 'name' => 'café'],
+            ['_id' => 3, 'name' => 'CAFE'],
+            ['_id' => 4, 'name' => 'CAFÉ'],
+            ['_id' => 5, 'name' => 'tea'],
+        ]);
+
+        $users = DB::table('users')->where('name', 'café')
+            ->orderBy('id')
+            ->options(['collation' => ['locale' => 'en', 'strength' => $strength]])
+            ->get();
+
+        $this->assertSame($expectedNames, $users->pluck('name')->all());
+    }
+
     public function testPipelineStagesRunAsAnAggregate()
     {
         DB::table('users')->insert([
