@@ -131,7 +131,7 @@ class ThroughRelationsTest extends TestCase
 
         $this->expectException(LogicException::class);
         $this->expectExceptionMessage(
-            'Through relations cannot be used in existence queries: Eloquent builds the constraint from a join, which MongoDB does not have. Use has() or whereHas() instead.',
+            'Aggregating the hybrid through relation to [MongoDB\Laravel\Tests\Models\Film] from a SQL model is not supported',
         );
 
         $relation->getRelationExistenceQuery($relation->getRelated()->newQuery(), Studio::query());

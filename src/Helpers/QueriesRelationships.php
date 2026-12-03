@@ -494,7 +494,9 @@ trait QueriesRelationships
     /** @return bool */
     protected function isAcrossConnections(Relation $relation)
     {
-        return $relation->getParent()->getConnectionName() !== $relation->getRelated()->getConnectionName();
+        $parent = $relation instanceof ThroughRelation ? $this->getModel() : $relation->getParent();
+
+        return $parent->getConnectionName() !== $relation->getRelated()->getConnectionName();
     }
 
     /**

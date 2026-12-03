@@ -84,7 +84,10 @@ trait ResolvesThroughKeys
     #[Override]
     public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
     {
-        throw new LogicException('Through relations cannot be used in existence queries: Eloquent builds the constraint from a join, which MongoDB does not have. Use has() or whereHas() instead.');
+        throw new LogicException(sprintf(
+            'Aggregating the hybrid through relation to [%s] from a SQL model is not supported: MongoDB cannot be queried inside a SQL subquery. Compute the value per record instead, for example by calling count() on the relation, or store it in a column.',
+            $this->related::class,
+        ));
     }
 
     /**
