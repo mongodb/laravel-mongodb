@@ -143,6 +143,10 @@ The `$extra` columns are written by an aggregation pipeline, where a `$`-prefixe
 Post::whereKey($post->getKey())->incrementEach(['views' => 1], ['updated_by' => $request->user()->name]);
 ```
 
+Psalm with `psalm/plugin-laravel` reports flows into the builder methods marked as NoSQL taint
+sinks, such as `update()` and `firstOrCreate()`. `Model::where()` and `DB::table()` are not covered.
+Cast scalar input with `(string)` or `(int)` to clear a report.
+
 ## Raw aggregation entry point
 
 ```php

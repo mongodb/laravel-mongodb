@@ -138,6 +138,8 @@ class Builder extends EloquentBuilder
      * @see https://www.mongodb.com/docs/atlas/atlas-search/aggregation-stages/search/
      *
      * @return Collection<int, TModel>
+     *
+     * @psalm-taint-sink nosql $operator
      */
     public function search(
         SearchOperatorInterface|array $operator,
@@ -164,6 +166,8 @@ class Builder extends EloquentBuilder
      * @see https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-stage/
      *
      * @return Collection<int, TModel>
+     *
+     * @psalm-taint-sink nosql $filter
      */
     public function vectorSearch(
         string $index,
@@ -368,6 +372,8 @@ class Builder extends EloquentBuilder
      * @param array $options
      *
      * @inheritdoc
+     *
+     * @psalm-taint-sink nosql $values
      */
     #[Override]
     public function update(array $values, array $options = [])
@@ -460,6 +466,7 @@ class Builder extends EloquentBuilder
      *
      * @return ($value is Closure ? (T is CursorInterface ? Collection<int, TModel> : T|TModel|Collection<int, TModel>) : ($value is null ? \MongoDB\Collection : \Illuminate\Contracts\Database\Query\Expression))
      *
+     * @psalm-taint-sink nosql $value
      * @template T
      */
     public function raw($value = null)
@@ -494,6 +501,7 @@ class Builder extends EloquentBuilder
         return $results;
     }
 
+    /** @psalm-taint-sink nosql $attributes */
     #[Override]
     public function firstOrCreate(array $attributes = [], Closure|array $values = [])
     {
@@ -510,6 +518,7 @@ class Builder extends EloquentBuilder
         return $this->createOrFirst($attributes, $values);
     }
 
+    /** @psalm-taint-sink nosql $attributes */
     #[Override]
     public function createOrFirst(array $attributes = [], Closure|array $values = [])
     {
