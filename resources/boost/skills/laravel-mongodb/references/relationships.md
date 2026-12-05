@@ -84,8 +84,9 @@ Both hops must be stored in the same database; a through or related model on ano
 `LogicException`. The far parent is only read for its key, so an SQL model can declare a relation through a
 MongoDB chain.
 
-One-of-many is not supported: `ofMany()` and `latestOfMany()` select a single related document with a join, so
-both throw a `LogicException` rather than return the wrong document.
+One-of-many is not supported on through relations, `hasOne()` and `morphOne()`: `ofMany()` and `latestOfMany()`
+select a single related document with a join, so both throw a `LogicException` rather than return the wrong
+document. Use `latest()` or `oldest()` on a `hasOne()` instead.
 
 ## Cross-database relationships (MongoDB ↔ SQL)
 

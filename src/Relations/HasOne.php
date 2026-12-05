@@ -7,6 +7,7 @@ namespace MongoDB\Laravel\Relations;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne as EloquentHasOne;
+use LogicException;
 use Override;
 
 /**
@@ -16,6 +17,17 @@ use Override;
  */
 class HasOne extends EloquentHasOne
 {
+    /**
+     * @throws LogicException
+     *
+     * @inheritdoc
+     */
+    #[Override]
+    public function ofMany($column = 'id', $aggregate = 'MAX', $relation = null)
+    {
+        throw new LogicException('HasOne relations do not support ofMany() and latestOfMany(): selecting a single related document relies on a join, which MongoDB does not have.');
+    }
+
     /**
      * Get the key for comparing against the parent key in "has" query.
      *
