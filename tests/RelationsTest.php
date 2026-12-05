@@ -7,6 +7,7 @@ namespace MongoDB\Laravel\Tests;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use InvalidArgumentException;
+use LogicException;
 use Mockery;
 use MongoDB\BSON\ObjectId;
 use MongoDB\Laravel\Relations\MorphTo;
@@ -1354,6 +1355,34 @@ class RelationsTest extends TestCase
 
         $users = User::has('role', '!=', 0)->get();
         $this->assertCount(2, $users);
+    }
+
+    public function testHasOneDoesNotSupportOneOfMany(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $user->role()->create(['type' => 'admin']);
+        $user->role()->create(['type' => 'guest']);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage(
+            'HasOne relations do not support ofMany() and latestOfMany(): selecting a single related document relies on a join, which MongoDB does not have.',
+        );
+
+        $user->role()->latestOfMany();
+    }
+
+    public function testMorphOneDoesNotSupportOneOfMany(): void
+    {
+        $client = Client::create(['name' => 'Jane Doe']);
+        $client->photo()->create(['url' => 'first']);
+        $client->photo()->create(['url' => 'last']);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage(
+            'MorphOne relations do not support ofMany() and latestOfMany(): selecting a single related document relies on a join, which MongoDB does not have.',
+        );
+
+        $client->photo()->latestOfMany();
     }
 
     public function testNestedKeys(): void
