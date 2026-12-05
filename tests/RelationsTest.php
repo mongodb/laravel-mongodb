@@ -1358,6 +1358,54 @@ class RelationsTest extends TestCase
         $this->assertCount(2, $users);
     }
 
+    public function testHasOneOfMany(): void
+    {
+        $john = User::create(['name' => 'John Doe']);
+        $jane = User::create(['name' => 'Jane Doe']);
+        Role::create(['type' => 'admin', 'level' => 2, 'user_id' => $john->id]);
+        Role::create(['type' => 'banned', 'level' => 3, 'user_id' => $john->id]);
+        Role::create(['type' => 'guest', 'level' => 1, 'user_id' => $jane->id]);
+        Role::create(['type' => 'user', 'level' => 1, 'user_id' => $john->id]);
+
+        $this->assertSame('user', $john->latestRole->type);
+        $this->assertSame('admin', $john->oldestRole->type);
+        $this->assertSame('admin', $john->topRole->type);
+
+        $users = User::with(['latestRole', 'oldestRole', 'topRole'])->orderBy('name')->get();
+        $this->assertSame(['guest', 'guest', 'guest'], [$users[0]->latestRole->type, $users[0]->oldestRole->type, $users[0]->topRole->type]);
+        $this->assertSame(['user', 'admin', 'admin'], [$users[1]->latestRole->type, $users[1]->oldestRole->type, $users[1]->topRole->type]);
+    }
+
+    public function testHasOneOfManyConstraintsApplyToThePickedDocument(): void
+    {
+        $john = User::create(['name' => 'John Doe']);
+        Role::create(['type' => 'admin', 'user_id' => $john->id]);
+        Role::create(['type' => 'guest', 'user_id' => $john->id]);
+        $jane = User::create(['name' => 'Jane Doe']);
+        Role::create(['type' => 'guest', 'user_id' => $jane->id]);
+        Role::create(['type' => 'admin', 'user_id' => $jane->id]);
+        User::create(['name' => 'Mark Moe']);
+
+        $this->assertNull($john->latestRole()->where('type', 'admin')->first());
+        $this->assertSame(['Jane Doe'], User::whereHas('latestRole', fn ($query) => $query->where('type', 'admin'))->pluck('name')->all());
+        $this->assertSame(['John Doe'], User::whereHas('oldestRole', fn ($query) => $query->where('type', 'admin'))->pluck('name')->all());
+        $this->assertSame(['Mark Moe'], User::doesntHave('latestRole')->pluck('name')->all());
+    }
+
+    public function testMorphOneOfMany(): void
+    {
+        $jane = Client::create(['name' => 'Jane Doe']);
+        $john = Client::create(['name' => 'John Doe']);
+        $jane->photo()->create(['url' => 'first']);
+        $john->photo()->create(['url' => 'other']);
+        $jane->photo()->create(['url' => 'last']);
+
+        $this->assertSame('last', $jane->latestPhoto->url);
+
+        $clients = Client::with('latestPhoto')->orderBy('name')->get();
+        $this->assertSame(['last', 'other'], [$clients[0]->latestPhoto->url, $clients[1]->latestPhoto->url]);
+    }
+
     public function testNestedKeys(): void
     {
         $client = Client::create([
