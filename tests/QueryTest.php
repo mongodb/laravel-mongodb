@@ -537,6 +537,17 @@ class QueryTest extends TestCase
         $this->assertNull($results->first()->title);
     }
 
+    public function testCursorPaginateOrderedByDate(): void
+    {
+        $firstPage = Birthday::whereNotNull('birthday')->orderBy('birthday')->cursorPaginate(2);
+        $this->assertEquals(['2020-04-10', '2021-05-11'], $firstPage->map(fn (Birthday $birthday) => $birthday->birthday->format('Y-m-d'))->all());
+        $this->assertTrue($firstPage->hasMorePages());
+
+        $secondPage = Birthday::whereNotNull('birthday')->orderBy('birthday')->cursorPaginate(2, cursor: $firstPage->nextCursor());
+        $this->assertEquals(['2021-05-12', '2021-05-12'], $secondPage->map(fn (Birthday $birthday) => $birthday->birthday->format('Y-m-d'))->all());
+        $this->assertTrue($secondPage->hasMorePages());
+    }
+
     public function testPaginateGroup(): void
     {
         // First page

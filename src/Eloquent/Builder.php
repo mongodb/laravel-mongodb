@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Pagination\Cursor;
+use Illuminate\Pagination\CursorPaginator;
 use LogicException;
 use MongoDB\BSON\Document;
 use MongoDB\Builder\Expression;
@@ -38,6 +40,7 @@ use function collect;
 use function in_array;
 use function is_array;
 use function is_object;
+use function is_string;
 use function iterator_to_array;
 use function method_exists;
 use function property_exists;
@@ -340,7 +343,46 @@ class Builder extends EloquentBuilder
             throw new LogicException('Cursor pagination is not supported on a query sorted with orderByRelationAggregate(). Use paginate() or simplePaginate() instead.');
         }
 
-        return parent::cursorPaginate($perPage, $columns, $cursorName, $cursor);
+        return parent::cursorPaginate($perPage, $columns, $cursorName, $this->withDateParameters($this->resolveCursor($cursor, $cursorName)));
+    }
+
+    private function resolveCursor(mixed $cursor, string $cursorName): ?Cursor
+    {
+        if ($cursor instanceof Cursor) {
+            return $cursor;
+        }
+
+        return is_string($cursor)
+            ? Cursor::fromEncoded($cursor)
+            : CursorPaginator::resolveCurrentCursor($cursorName, $cursor);
+    }
+
+    /**
+     * A cursor carries dates as strings. MongoDB does not compare a string
+     * with a date, so the parameters of date attributes are converted back.
+     */
+    private function withDateParameters(?Cursor $cursor): ?Cursor
+    {
+        if ($cursor === null) {
+            return null;
+        }
+
+        $parameters = $cursor->toArray();
+        unset($parameters['_pointsToNextItems']);
+
+        foreach ($parameters as $column => $value) {
+            $parameters[$column] = $this->isDateColumn((string) $column) && is_string($value)
+                ? $this->model->fromDateTime($value)
+                : $value;
+        }
+
+        return new Cursor($parameters, $cursor->pointsToNextItems());
+    }
+
+    private function isDateColumn(string $column): bool
+    {
+        return in_array($column, $this->model->getDates(), true)
+            || $this->model->hasCast($column, ['date', 'datetime', 'immutable_date', 'immutable_datetime', 'custom_datetime', 'immutable_custom_datetime']);
     }
 
     /**
