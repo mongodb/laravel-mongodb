@@ -1070,7 +1070,15 @@ class BuilderTest extends TestCase
         yield 'filament search escaped wildcards' => [
             ['find' => [['name' => new Regex('^.*café\\!_100%\\[draft\\]\\\\path\\\\%\\\\_wow\\!\\!.*$', 'i')], []]],
             fn (Builder $builder) => $builder
-                ->whereLike('name', '%café!\\_100\\%[draft]\\path\\\\%\\\\_wow!!%', false, 'and', false),
+                ->whereLike('name', '%café!\\_100\\%[draft]\\\\path\\\\\\%\\\\\\_wow!!%', false, 'and', false),
+            'whereLike',
+        ];
+
+        // The appended wildcard follows an escaped backslash: it is a wildcard, not a literal %
+        yield 'filament search ending with a backslash' => [
+            ['find' => [['name' => new Regex('^.*C\\:\\\\folder\\\\.*$', 'i')], []]],
+            fn (Builder $builder) => $builder
+                ->whereLike('name', '%C:\\\\folder\\\\%', false, 'and', false),
             'whereLike',
         ];
 

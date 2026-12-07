@@ -79,7 +79,7 @@ use function iterator_to_array;
 use function md5;
 use function preg_match;
 use function preg_quote;
-use function preg_replace;
+use function preg_replace_callback;
 use function serialize;
 use function sprintf;
 use function str_ends_with;
@@ -90,6 +90,8 @@ use function strtolower;
 use function substr;
 use function trait_exists;
 use function var_export;
+
+use const PREG_UNMATCHED_AS_NULL;
 
 /**
  * @property Connection $connection
@@ -1702,22 +1704,7 @@ class Builder extends BaseBuilder
 
         // Replace like or not like with a Regex instance.
         if (in_array($operator, ['like', 'not like'])) {
-            $regex = preg_replace(
-                [
-                    // Unescaped % are converted to .*
-                    // Group consecutive %
-                    '#(^|[^\\\])%+#',
-                    // Unescaped _ are converted to .
-                    // Use positive lookahead to replace consecutive _
-                    '#(?<=^|[^\\\\])_#',
-                    // Escaped \% or \_ are unescaped
-                    '#\\\\\\\(%|_)#',
-                ],
-                ['$1.*', '$1.', '$1'],
-                // Escape any regex reserved characters, so they are matched
-                // All backslashes are converted to \\, which are needed in matching regexes.
-                preg_quote($value),
-            );
+            $regex = $this->likePatternToRegex($value);
             $flags = $where['caseSensitive'] ?? false ? '' : 'i';
             $value = new Regex('^' . $regex . '$', $flags);
 
@@ -1775,6 +1762,29 @@ class Builder extends BaseBuilder
     protected function compileWhereNotIn(array $where): array
     {
         return [$where['column'] => ['$nin' => array_values($where['values'])]];
+    }
+
+    /**
+     * Backslash is the escape character, as in MySQL: \\ is a literal backslash,
+     * \% and \_ are literal wildcard characters, and a backslash before any
+     * other character is a literal backslash. A wildcard is unescaped when it
+     * follows an even number of backslashes.
+     */
+    private function likePatternToRegex(string $pattern): string
+    {
+        return (string) preg_replace_callback(
+            '/\\\\([\\\\%_])|(%+)|(_)|([^\\\\%_]+|\\\\)/s',
+            static fn (array $token): string => match (true) {
+                ($token[1] ?? null) !== null => preg_quote($token[1]),
+                ($token[2] ?? null) !== null => '.*',
+                ($token[3] ?? null) !== null => '.',
+                default => preg_quote($token[4]),
+            },
+            $pattern,
+            -1,
+            $count,
+            PREG_UNMATCHED_AS_NULL,
+        );
     }
 
     protected function compileWhereLike(array $where): array
