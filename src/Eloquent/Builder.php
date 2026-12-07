@@ -24,6 +24,7 @@ use MongoDB\Laravel\Helpers\QueriesRelationshipAggregates;
 use MongoDB\Laravel\Helpers\QueriesRelationships;
 use MongoDB\Laravel\Helpers\RelationAggregate;
 use MongoDB\Laravel\Helpers\RelationLookup;
+use MongoDB\Laravel\Pagination\CursorPaginator as MongoCursorPaginator;
 use MongoDB\Laravel\Query\AggregationBuilder;
 use MongoDB\Laravel\Query\Builder as MongoQueryBuilder;
 use MongoDB\Laravel\Relations\EmbedsOneOrMany;
@@ -344,6 +345,13 @@ class Builder extends EloquentBuilder
         }
 
         return parent::cursorPaginate($perPage, $columns, $cursorName, $this->withDateParameters($this->resolveCursor($cursor, $cursorName)));
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    protected function cursorPaginator($items, $perPage, $cursor, $options)
+    {
+        return new MongoCursorPaginator($items, $perPage, $cursor, $options);
     }
 
     private function resolveCursor(mixed $cursor, string $cursorName): ?Cursor

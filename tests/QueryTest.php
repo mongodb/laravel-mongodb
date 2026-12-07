@@ -13,6 +13,7 @@ use MongoDB\Laravel\Tests\Models\Scoped;
 use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\TestWith;
 
+use function count;
 use function str;
 
 class QueryTest extends TestCase
@@ -546,6 +547,24 @@ class QueryTest extends TestCase
         $secondPage = Birthday::whereNotNull('birthday')->orderBy('birthday')->cursorPaginate(2, cursor: $firstPage->nextCursor());
         $this->assertEquals(['2021-05-12', '2021-05-12'], $secondPage->map(fn (Birthday $birthday) => $birthday->birthday->format('Y-m-d'))->all());
         $this->assertTrue($secondPage->hasMorePages());
+    }
+
+    public function testCursorPaginateOrderedByDateWithinOneSecond(): void
+    {
+        Birthday::truncate();
+        foreach ([100, 400, 700] as $milliseconds) {
+            Birthday::create(['name' => 'at ' . $milliseconds, 'birthday' => new DateTimeImmutable('2021-05-12 10:53:13.' . $milliseconds)]);
+        }
+
+        $names = [];
+        $cursor = null;
+        do {
+            $page = Birthday::orderBy('birthday')->cursorPaginate(1, cursor: $cursor);
+            $names = [...$names, ...$page->pluck('name')->all()];
+            $cursor = $page->nextCursor();
+        } while ($cursor !== null && count($names) < 10);
+
+        $this->assertEquals(['at 100', 'at 400', 'at 700'], $names);
     }
 
     public function testPaginateGroup(): void
