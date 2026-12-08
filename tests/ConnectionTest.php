@@ -6,6 +6,7 @@ namespace MongoDB\Laravel\Tests;
 
 use Generator;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Events\Dispatcher;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
@@ -14,15 +15,24 @@ use MongoDB\Client;
 use MongoDB\Collection;
 use MongoDB\Database;
 use MongoDB\Driver\Exception\BulkWriteException;
+use MongoDB\Driver\Exception\CommandException;
 use MongoDB\Driver\Exception\ConnectionTimeoutException;
+use MongoDB\Driver\Monitoring\CommandFailedEvent;
+use MongoDB\Driver\Monitoring\CommandStartedEvent;
+use MongoDB\Driver\Monitoring\CommandSubscriber as CommandSubscriberInterface;
+use MongoDB\Driver\Monitoring\CommandSucceededEvent;
 use MongoDB\Laravel\CommandSubscriber;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Query\Builder;
 use MongoDB\Laravel\Schema\Builder as SchemaBuilder;
+use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use ReflectionProperty;
+use WeakReference;
 
 use function env;
+use function gc_collect_cycles;
 use function spl_object_hash;
 
 class ConnectionTest extends TestCase
@@ -431,6 +441,87 @@ class ConnectionTest extends TestCase
         $connection->disableQueryLog();
         $connection->table('items')->get();
         $this->assertNull($subscriber->getValue($connection));
+    }
+
+    public function testQueryListenersDoNotKeepConnectionsAlive(): void
+    {
+        $config = DB::connection('mongodb')->getConfig();
+        $calls = [];
+
+        for ($i = 0; $i < 3; $i++) {
+            $events = new Dispatcher();
+            $calls[$i] = 0;
+            $events->listen(QueryExecuted::class, static function () use ($i, &$calls): void {
+                $calls[$i]++;
+            });
+
+            $connection = new Connection($config);
+            $connection->setEventDispatcher($events);
+            $connectionReference = WeakReference::create($connection);
+            $eventsReference = WeakReference::create($events);
+
+            $connection->table('items')->first();
+
+            unset($connection, $events);
+            gc_collect_cycles();
+
+            $this->assertNull($connectionReference->get());
+            $this->assertNull($eventsReference->get());
+        }
+
+        $this->assertSame([1, 1, 1], $calls);
+    }
+
+    #[TestWith([['ping' => 1], false])]
+    #[TestWith([['commandThatDoesNotExist' => 1], true])]
+    public function testCompletedCommandEventsAreReleasedAfterConnectionIsCollected(array $command, bool $fails): void
+    {
+        $connection = new Connection(DB::connection('mongodb')->getConfig());
+        $connection->enableQueryLog();
+        $database = $connection->getDatabase();
+        $client = $connection->getClient();
+        $connectionReference = WeakReference::create($connection);
+
+        unset($connection);
+        gc_collect_cycles();
+
+        $this->assertNull($connectionReference->get());
+        $this->assertInstanceOf(Client::class, $client);
+
+        $observer = new class implements CommandSubscriberInterface {
+            public ?WeakReference $startedEvent = null;
+
+            #[Override]
+            public function commandStarted(CommandStartedEvent $event): void
+            {
+                $this->startedEvent = WeakReference::create($event);
+            }
+
+            #[Override]
+            public function commandFailed(CommandFailedEvent $event): void
+            {
+            }
+
+            #[Override]
+            public function commandSucceeded(CommandSucceededEvent $event): void
+            {
+            }
+        };
+
+        $client->addSubscriber($observer);
+        try {
+            try {
+                $database->command($command);
+                $this->assertFalse($fails);
+            } catch (CommandException) {
+                $this->assertTrue($fails);
+            }
+
+            $this->assertInstanceOf(WeakReference::class, $observer->startedEvent);
+            $this->assertNull($observer->startedEvent->get());
+        } finally {
+            $client->removeSubscriber($observer);
+        }
     }
 
     public function testQueryEventsAreDispatchedForABuilderCreatedBeforeTheListener()
