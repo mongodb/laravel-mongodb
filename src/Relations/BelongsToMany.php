@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany as EloquentBelongsToMany;
 use Illuminate\Database\Query\Builder as BaseBuilder;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection as BaseCollection;
 use LogicException;
 use MongoDB\Laravel\Eloquent\Model as DocumentModel;
 use MongoDB\Laravel\Query\Builder as QueryBuilder;
@@ -26,6 +27,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function is_array;
 use function is_numeric;
 
 /**
@@ -248,43 +250,62 @@ class BelongsToMany extends EloquentBelongsToMany
 
     /** @inheritdoc */
     #[Override]
-    public function detach($ids = [], $touch = true)
+    public function detach($ids = null, $touch = true)
     {
-        if ($ids instanceof Model) {
-            $ids = $this->parseIds($ids);
+        if ($ids !== null) {
+            $ids = $ids instanceof Model || $ids instanceof BaseCollection || is_array($ids)
+                ? array_values($this->parseIds($ids))
+                : [$ids];
+
+            if ($ids === []) {
+                return 0;
+            }
         }
 
+        $parentId = $this->parent->{$this->parentKey};
+        if ($ids === null && $parentId === null) {
+            return 0;
+        }
+
+        QueryBuilder::assertKeyIsNotOperator($parentId);
         $query = $this->newRelatedQuery();
+        assert($query instanceof \MongoDB\Laravel\Eloquent\Builder);
 
-        // If associated IDs were passed to the method we will only delete those
-        // associations, otherwise all of the association ties will be broken.
-        // We'll return the numbers of affected rows when we do the deletes.
-        $ids = (array) $ids;
-
-        // Detach all ids from the parent model.
-        if (DocumentModel::isDocumentModel($this->parent)) {
-            $this->parent->pull($this->relatedPivotKey, $ids);
+        if ($ids === null) {
+            $query->where($this->foreignPivotKey, '=', $parentId);
         } else {
-            $value = $this->parent->{$this->relationName}
-                ->filter(fn ($rel) => ! in_array($rel->{$this->relatedKey}, $ids));
-            $this->parent->setRelation($this->relationName, $value);
-        }
-
-        // Prepare the query to select all related objects.
-        if (count($ids) > 0) {
             $query->whereIn($this->relatedKey, $ids);
         }
 
-        // Remove the relation to the parent.
-        assert($this->parent instanceof Model);
-        assert($query instanceof \MongoDB\Laravel\Eloquent\Builder);
-        $query->pull($this->foreignPivotKey, $this->parent->{$this->parentKey});
+        if (DocumentModel::isDocumentModel($this->parent)) {
+            if ($ids === null) {
+                $key = $this->parent->getKeyName();
+                $this->parent->newQuery()
+                    ->where($key, '=', $this->parent->getRawOriginal($key) ?? $this->parent->getKey())
+                    ->toBase()
+                    ->update([$this->relatedPivotKey => []]);
+                $this->parent->setAttribute($this->relatedPivotKey, [])->syncOriginalAttribute($this->relatedPivotKey);
+            } else {
+                $this->parent->pull($this->relatedPivotKey, $ids);
+            }
+        } else {
+            $value = $ids === null
+                ? $this->related->newCollection()
+                : $this->parent->{$this->relationName}->filter(fn ($rel) => ! in_array($rel->{$this->relatedKey}, $ids));
+            $this->parent->setRelation($this->relationName, $value);
+        }
+
+        $removed = $query->pull($this->foreignPivotKey, $parentId);
+
+        if ($ids === null && DocumentModel::isDocumentModel($this->parent)) {
+            $this->parent->unsetRelation($this->relationName);
+        }
 
         if ($touch) {
             $this->touchIfTouching();
         }
 
-        return count($ids);
+        return $ids === null ? $removed : count($ids);
     }
 
     /** @inheritdoc */

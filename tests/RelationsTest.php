@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace MongoDB\Laravel\Tests;
 
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use InvalidArgumentException;
 use Mockery;
 use MongoDB\BSON\ObjectId;
+use MongoDB\Driver\Monitoring\CommandFailedEvent;
+use MongoDB\Driver\Monitoring\CommandStartedEvent;
+use MongoDB\Driver\Monitoring\CommandSubscriber;
+use MongoDB\Driver\Monitoring\CommandSucceededEvent;
 use MongoDB\Laravel\Relations\MorphTo;
 use MongoDB\Laravel\Tests\Models\Address;
 use MongoDB\Laravel\Tests\Models\Book;
@@ -24,6 +29,7 @@ use MongoDB\Laravel\Tests\Models\Skill;
 use MongoDB\Laravel\Tests\Models\Soft;
 use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class RelationsTest extends TestCase
 {
@@ -270,6 +276,91 @@ class RelationsTest extends TestCase
         $this->assertNotContains($user->id, $client->user_ids);
         $this->assertCount(0, $user->clients);
         $this->assertCount(1, $client->users);
+    }
+
+    /** @param list<null> $arguments */
+    #[TestWith([[]], 'omitted IDs')]
+    #[TestWith([[null]], 'explicit null')]
+    public function testBelongsToManyDetachAllClearsBothSides(array $arguments): void
+    {
+        $user = User::create(['name' => 'Before detach']);
+        $staleUser = User::query()->findOrFail($user->id);
+        $first = Client::create(['name' => 'First client']);
+        $second = Client::create(['name' => 'Second client']);
+        $user->clients()->attach([$first->id, $second->id]);
+
+        $detached = $staleUser->clients()->detach(...$arguments);
+        self::assertCount(0, $user->clients()->get());
+
+        $user->update(['name' => 'After detach']);
+        self::assertCount(0, $first->users()->get());
+        self::assertCount(0, $second->users()->get());
+        self::assertSame([], $user->refresh()->client_ids);
+        self::assertSame([], $first->refresh()->user_ids);
+        self::assertSame([], $second->refresh()->user_ids);
+        self::assertSame(2, $detached);
+    }
+
+    /**
+     * @param class-string<Model> $parentClass
+     * @param class-string<Model> $relatedClass
+     */
+    #[TestWith([User::class, 'clients', Client::class, 'users'], 'belongs to many')]
+    #[TestWith([User::class, 'labels', Label::class, 'users'], 'morph to many')]
+    #[TestWith([Label::class, 'users', User::class, 'labels'], 'morphed by many')]
+    public function testDetachEmptyArrayDoesNotWrite(
+        string $parentClass,
+        string $relation,
+        string $relatedClass,
+        string $inverse,
+    ): void {
+        $parent = $parentClass::create(['name' => 'Parent']);
+        $related = $relatedClass::create(['name' => 'Related']);
+        $parent->{$relation}()->attach($related);
+
+        $subscriber = new class implements CommandSubscriber {
+            public array $updates = [];
+
+            public function commandStarted(CommandStartedEvent $event): void
+            {
+                if ($event->getCommandName() === 'update') {
+                    $this->updates[] = $event->getCommand();
+                }
+            }
+
+            public function commandFailed(CommandFailedEvent $event): void
+            {
+            }
+
+            public function commandSucceeded(CommandSucceededEvent $event): void
+            {
+            }
+        };
+
+        $manager = $this->getConnection('mongodb')->getMongoClient()->getManager();
+        $manager->addSubscriber($subscriber);
+        try {
+            self::assertSame(0, $parent->{$relation}()->detach([]));
+        } finally {
+            $manager->removeSubscriber($subscriber);
+        }
+
+        self::assertCount(0, $subscriber->updates);
+        self::assertCount(1, $parent->refresh()->{$relation}()->get());
+        self::assertCount(1, $related->refresh()->{$inverse}()->get());
+    }
+
+    public function testBelongsToManyDetachesEloquentCollectionWithCustomKeys(): void
+    {
+        $client = Client::create(['cclient_id' => 'client']);
+        $first = Skill::create(['cskill_id' => 'php', 'name' => 'PHP']);
+        $second = Skill::create(['cskill_id' => 'laravel', 'name' => 'Laravel']);
+        $client->skillsWithCustomKeys()->attach([$first->cskill_id, $second->cskill_id]);
+
+        self::assertSame(1, $client->skillsWithCustomKeys()->detach(new Collection([$first])));
+        self::assertSame([$second->cskill_id], $client->refresh()->cskill_ids);
+        self::assertSame([], $first->refresh()->cclient_ids);
+        self::assertSame([$client->cclient_id], $second->refresh()->cclient_ids);
     }
 
     public function testBelongsToManyAttachesExistingModels(): void
@@ -866,6 +957,24 @@ class RelationsTest extends TestCase
         $this->assertContains($label2->id, $client->labels->pluck('id'));
     }
 
+    public function testMorphToManyDetachAllClearsBothSides(): void
+    {
+        $client = Client::create(['name' => 'Client']);
+        $user = User::create(['name' => 'User']);
+        $first = Label::create(['name' => 'First label']);
+        $second = Label::create(['name' => 'Second label']);
+        $client->labels()->attach([$first->id, $second->id]);
+        $user->labels()->attach($first);
+
+        $detached = $client->labels()->detach();
+
+        self::assertCount(0, $client->refresh()->labels()->get());
+        self::assertCount(0, $first->refresh()->clients()->get());
+        self::assertCount(0, $second->refresh()->clients()->get());
+        self::assertCount(1, $first->users()->get());
+        self::assertSame(2, $detached);
+    }
+
     public function testMorphToManyDetaching(): void
     {
         $client = Client::query()->create(['name' => 'Marshall Mathers']);
@@ -1098,6 +1207,23 @@ class RelationsTest extends TestCase
 
         $client1->refresh();
         $this->assertEquals(1, $client1->labels->count());
+    }
+
+    public function testMorphedByManyDetachAllPreservesOtherMorphTypes(): void
+    {
+        $label = Label::create(['name' => 'Shared label']);
+        $client = Client::create(['name' => 'Client']);
+        $user = User::create(['name' => 'User']);
+        $client->labels()->attach($label);
+        $user->labels()->attach($label);
+
+        $detached = $label->refresh()->clients()->detach();
+
+        self::assertCount(0, $label->refresh()->clients()->get());
+        self::assertCount(0, $client->refresh()->labels()->get());
+        self::assertCount(1, $label->users()->get());
+        self::assertCount(1, $user->refresh()->labels()->get());
+        self::assertSame(1, $detached);
     }
 
     public function testMorphedByManyDetaching(): void
