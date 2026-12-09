@@ -330,6 +330,8 @@ class BelongsToMany extends EloquentBelongsToMany
      *
      * Part of the Filament bridge hooks.
      *
+     * @internal
+     *
      * @return Builder<TRelatedModel>
      */
     public function newUnattachedQuery(): Builder
