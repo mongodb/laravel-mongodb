@@ -198,7 +198,11 @@ class Builder extends EloquentBuilder
         return $this->hydrate($results->all());
     }
 
-    /** Supports the Filament bridge. */
+    /**
+     * Supports the Filament bridge.
+     *
+     * @internal
+     */
     public function orderByRelationAggregate(
         string $relation,
         string $column,
@@ -213,7 +217,11 @@ class Builder extends EloquentBuilder
         return $this;
     }
 
-    /** Supports the Filament bridge. */
+    /**
+     * Supports the Filament bridge.
+     *
+     * @internal
+     */
     public function whereRelationAggregate(
         string $relation,
         string $column,

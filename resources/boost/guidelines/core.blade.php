@@ -12,3 +12,7 @@ If it does, you MUST use a MongoDB Laravel equivalent tool instead, if available
 |-------------------|---------------------------|
 | `database-schema` | `database-info`           |
 | `database-query`  | `database-query-mongodb`  |
+
+## Filament hooks
+
+Never call `orderByRelationAggregate()`, `whereRelationAggregate()`, `newUnattachedQuery()` or `reorderRecords()`. They are internal hooks that Filament calls on its own. Use `withCount()`, `withSum()` and the other relation aggregates instead.
