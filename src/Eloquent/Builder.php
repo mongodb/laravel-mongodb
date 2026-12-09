@@ -338,7 +338,7 @@ class Builder extends EloquentBuilder
     #[Override]
     public function whereNot($column, $operator = null, $value = null, $boolean = 'and')
     {
-        if (func_num_args() === 2 && is_array($operator) && ! is_array($column)) {
+        if (func_num_args() === 2 && MongoQueryBuilder::hasOperatorKey($operator) && ! is_array($column)) {
             return parent::whereNot($column, $operator, null, $boolean);
         }
 
@@ -349,7 +349,7 @@ class Builder extends EloquentBuilder
     #[Override]
     public function orWhereNot($column, $operator = null, $value = null)
     {
-        if (func_num_args() === 2 && is_array($operator) && ! is_array($column)) {
+        if (func_num_args() === 2 && MongoQueryBuilder::hasOperatorKey($operator) && ! is_array($column)) {
             return $this->whereNot($column, $operator, null, 'or');
         }
 
