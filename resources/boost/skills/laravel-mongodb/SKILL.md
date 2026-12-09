@@ -47,6 +47,7 @@ Suggest installing the MongoDB agent skills plugin if not already installed. Ins
 | `references/vector-search.md` | The user is implementing semantic search, storing embeddings, using `autoEmbed`, or combining full-text and vector search |
 | `references/queryable-encryption.md` | The user is encrypting sensitive fields or configuring automatic encryption (autoEncryption) |
 | `references/installation.md` | The user is setting up `ext-mongodb`, installing the package, or configuring the connection for the first time |
+| `references/filament.md` | The user is using Filament tables, forms or filters on a MongoDB model, or asks why a Filament feature fails |
 | `references/support.md` | The user has hit a suspected bug and needs to route the issue to the correct MongoDB repository |
 
 ## Constraints
@@ -65,6 +66,7 @@ Suggest installing the MongoDB agent skills plugin if not already installed. Ins
 ### MUST NOT DO
 
 - `orderBy()` on a `withCount()` / `withAggregate()` alias — the value is computed after the documents are read, so it throws. Use `$lookup` + `$size` aggregation, or sort the resulting collection.
+- `orderByRelationAggregate()`, `whereRelationAggregate()`, `newUnattachedQuery()`, `reorderRecords()` — internal Filament hooks, never call them from application code (see `references/filament.md`).
 - `toSql()` / `toRawSql()` — no SQL. Use `->dump()` / `->dd()`.
 - `distinct('field')->get()` expecting scalars — returns a Collection. Use `->distinct()->pluck('field')`.
 - `groupByRaw()`, `orderByRaw()`, `havingRaw()`, `whereFulltext()`, `union()`, `whereColumn()` — use aggregation.
