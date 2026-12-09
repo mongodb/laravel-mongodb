@@ -1579,6 +1579,12 @@ class Builder extends BaseBuilder
         }
     }
 
+    /** @internal */
+    public static function hasOperatorKey(mixed $value): bool
+    {
+        return self::firstOperatorKey($value) !== null;
+    }
+
     /** First "$"-prefixed key in the value, depth-first, or null when the value holds no operator. */
     private static function firstOperatorKey(mixed $value): ?string
     {

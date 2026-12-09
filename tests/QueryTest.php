@@ -6,6 +6,7 @@ namespace MongoDB\Laravel\Tests;
 
 use BadMethodCallException;
 use DateTimeImmutable;
+use Illuminate\Foundation\Application;
 use MongoDB\BSON\Regex;
 use MongoDB\Laravel\Eloquent\Builder;
 use MongoDB\Laravel\Tests\Models\Birthday;
@@ -15,6 +16,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 
 use function count;
 use function str;
+use function version_compare;
 
 class QueryTest extends TestCase
 {
@@ -198,6 +200,28 @@ class QueryTest extends TestCase
             ->where('title', 'admin')
             ->orWhere('age', 35))->get();
         $this->assertCount(5, $users);
+    }
+
+    public function testWhereNotComparesAnOperatorNameAsAValue(): void
+    {
+        if (version_compare(Application::VERSION, '13.46.0', '<')) {
+            $this->markTestSkipped('Laravel reads the value of a two-argument whereNot() as a value from 13.46');
+        }
+
+        $this->assertCount(9, User::whereNot('title', 'like')->get());
+        $this->assertCount(9, User::where('age', 999)->orWhereNot('title', 'like')->get());
+    }
+
+    public function testOrWhereNot(): void
+    {
+        $users = User::where('age', 999)->orWhereNot('title', 'admin')->get();
+        $this->assertCount(6, $users);
+
+        $users = User::where('age', 999)->orWhereNot('title', ['$in' => ['admin']])->get();
+        $this->assertCount(6, $users);
+
+        $users = User::where('age', 999)->orWhereNot('title', '=', 'admin')->get();
+        $this->assertCount(6, $users);
     }
 
     public function testOrWhere(): void
