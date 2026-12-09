@@ -38,6 +38,8 @@ use function array_merge;
 use function array_replace;
 use function assert;
 use function collect;
+use function func_get_args;
+use function func_num_args;
 use function in_array;
 use function is_array;
 use function is_object;
@@ -330,6 +332,28 @@ class Builder extends EloquentBuilder
         $this->mongoQuery()->addInternalStage(RelationLookup::ofEmbeddedDocuments($this->mongoQuery(), $relation, $alias, $stages), neededForCount: false);
 
         return [];
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function whereNot($column, $operator = null, $value = null, $boolean = 'and')
+    {
+        if (func_num_args() === 2 && is_array($operator) && ! is_array($column)) {
+            return parent::whereNot($column, $operator, null, $boolean);
+        }
+
+        return parent::whereNot(...func_get_args());
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function orWhereNot($column, $operator = null, $value = null)
+    {
+        if (func_num_args() === 2 && is_array($operator) && ! is_array($column)) {
+            return $this->whereNot($column, $operator, null, 'or');
+        }
+
+        return parent::orWhereNot(...func_get_args());
     }
 
     /** @inheritdoc */
