@@ -36,6 +36,7 @@ use function array_key_exists;
 use function array_map;
 use function array_merge;
 use function array_replace;
+use function array_values;
 use function assert;
 use function collect;
 use function func_get_args;
@@ -230,6 +231,20 @@ class Builder extends EloquentBuilder
         }
 
         return $this->where(fn (self $query) => $query->where($field, $operator, $value)->whereNotNull($field));
+    }
+
+    /**
+     * Supports the Filament bridge.
+     *
+     * @internal
+     *
+     * @param list<int|string> $orderedKeys
+     */
+    public function reorderRecords(string $keyColumn, string $orderColumn, array $orderedKeys): void
+    {
+        foreach (array_values($orderedKeys) as $index => $recordKey) {
+            (clone $this)->where($keyColumn, $recordKey)->update([$orderColumn => $index + 1]);
+        }
     }
 
     private function addRelationAggregateField(
