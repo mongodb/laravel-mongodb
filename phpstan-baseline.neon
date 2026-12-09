@@ -45,7 +45,7 @@ parameters:
 		-
 			message: '#^Call to an undefined method TDeclaringModel of Illuminate\\Database\\Eloquent\\Model\:\:pull\(\)\.$#'
 			identifier: method.notFound
-			count: 2
+			count: 1
 			path: src/Relations/MorphToMany.php
 
 		-

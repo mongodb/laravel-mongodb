@@ -9,11 +9,14 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphToMany as EloquentMorphToMany;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection as BaseCollection;
 use MongoDB\BSON\ObjectId;
+use MongoDB\Laravel\Eloquent\Model as DocumentModel;
 use MongoDB\Laravel\Query\Builder as QueryBuilder;
 use Override;
 
 use function array_diff;
+use function array_filter;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -317,77 +320,78 @@ class MorphToMany extends EloquentMorphToMany
 
     /** @inheritdoc */
     #[Override]
-    public function detach($ids = [], $touch = true)
+    public function detach($ids = null, $touch = true)
     {
-        if ($ids instanceof Model) {
-            $ids = $this->parseIds($ids);
+        if ($ids !== null) {
+            $ids = $ids instanceof Model || $ids instanceof BaseCollection || is_array($ids)
+                ? array_values($this->parseIds($ids))
+                : [$ids];
+
+            if ($ids === []) {
+                return 0;
+            }
         }
 
+        $parentId = $this->parent->{$this->parentKey};
+        if ($ids === null && $parentId === null) {
+            return 0;
+        }
+
+        QueryBuilder::assertKeyIsNotOperator($parentId);
         $query = $this->newRelatedQuery();
+        $inverse = $this->getInverse();
+        $morph = [$this->morphType => $this->morphClass];
+        $pivot = [$this->foreignPivotKey => $parentId] + $morph;
 
-        // If associated IDs were passed to the method we will only delete those
-        // associations, otherwise all the association ties will be broken.
-        // We'll return the numbers of affected rows when we do the deletes.
-        $ids = (array) $ids;
-
-        // Detach all ids from the parent model.
-        if ($this->getInverse()) {
-            // Remove the relation from the parent.
-            $data = [];
-            foreach ($ids as $item) {
-                $data = [
-                    ...$data,
-                    [
-                        $this->relatedPivotKey => $item,
-                        $this->morphType => $this->related->getMorphClass(),
-                    ],
-                ];
-            }
-
-            if (\MongoDB\Laravel\Eloquent\Model::isDocumentModel($this->parent)) {
-                $this->parent->pull($this->table, $data);
-            } else {
-                $value = $this->parent->{$this->relationName}
-                    ->filter(fn ($rel) => ! in_array($rel->{$this->relatedKey}, $this->extractIds($data)));
-                $this->parent->setRelation($this->relationName, $value);
-            }
-
-            // Prepare the query to select all related objects.
-            if (count($ids) > 0) {
-                $query->whereIn($this->relatedKey, $ids);
-            }
-
-            // Remove the relation from the related.
-            $query->pull($this->foreignPivotKey, $this->parent->{$this->parentKey});
+        if ($ids !== null) {
+            $query->whereIn($this->relatedKey, $ids);
+        } elseif ($inverse) {
+            $query->where($this->foreignPivotKey, '=', $parentId);
         } else {
-            // Remove the relation from the parent.
-            if (\MongoDB\Laravel\Eloquent\Model::isDocumentModel($this->parent)) {
-                $this->parent->pull($this->relatedPivotKey, $ids);
-            } else {
-                $value = $this->parent->{$this->relationName}
-                    ->filter(fn ($rel) => ! in_array($rel->{$this->relatedKey}, $ids));
-                $this->parent->setRelation($this->relationName, $value);
-            }
-
-            // Prepare the query to select all related objects.
-            if (count($ids) > 0) {
-                $query->whereIn($this->relatedKey, $ids);
-            }
-
-            // Remove the relation to the related.
-            $query->pull($this->table, [
-                [
-                    $this->foreignPivotKey => $this->parent->{$this->parentKey},
-                    $this->morphType => $this->parent->getMorphClass(),
-                ],
-            ]);
+            $query->where($this->table, 'elemMatch', $pivot);
         }
+
+        if (! DocumentModel::isDocumentModel($this->parent)) {
+            $value = $ids === null
+                ? $this->related->newCollection()
+                : $this->parent->{$this->relationName}->filter(fn ($rel) => ! in_array($rel->{$this->relatedKey}, $ids));
+            $this->parent->setRelation($this->relationName, $value);
+        } else {
+            $column = $inverse ? $this->table : $this->relatedPivotKey;
+
+            if ($ids !== null) {
+                $this->parent->pull($column, $inverse ? array_map(fn ($id) => [$this->relatedPivotKey => $id] + $morph, $ids) : $ids);
+            } else {
+                $key = $this->parent->getKeyName();
+                $parentQuery = $this->parent->newQuery()
+                    ->where($key, '=', $this->parent->getRawOriginal($key) ?? $this->parent->getKey())
+                    ->toBase();
+
+                if ($inverse) {
+                    $parentQuery->pull($column, $morph);
+                    $remaining = array_filter(
+                        $this->parent->getAttributes()[$column] ?? [],
+                        fn ($entry) => ($entry[$this->morphType] ?? null) !== $this->morphClass,
+                    );
+                } else {
+                    $parentQuery->update([$column => []]);
+                    $remaining = [];
+                }
+
+                $this->parent->setAttribute($column, array_values($remaining))->syncOriginalAttribute($column);
+                $this->parent->unsetRelation($this->relationName);
+            }
+        }
+
+        $removed = $inverse
+            ? $query->pull($this->foreignPivotKey, $parentId)
+            : $query->pull($this->table, $ids === null ? $pivot : [$pivot]);
 
         if ($touch) {
             $this->touchIfTouching();
         }
 
-        return count($ids);
+        return $ids === null ? $removed : count($ids);
     }
 
     /** @inheritdoc */
