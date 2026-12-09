@@ -8,6 +8,7 @@ use MongoDB\Driver\Monitoring\CommandStartedEvent;
 use MongoDB\Driver\Monitoring\CommandSubscriber as CommandSubscriberInterface;
 use MongoDB\Driver\Monitoring\CommandSucceededEvent;
 use Override;
+use WeakReference;
 
 use function get_object_vars;
 use function in_array;
@@ -18,8 +19,12 @@ final class CommandSubscriber implements CommandSubscriberInterface
     /** @var array<string, CommandStartedEvent> */
     private array $commands = [];
 
-    public function __construct(private Connection $connection)
+    /** @var WeakReference<Connection> */
+    private WeakReference $connection;
+
+    public function __construct(Connection $connection)
     {
+        $this->connection = WeakReference::create($connection);
     }
 
     #[Override]
@@ -42,6 +47,13 @@ final class CommandSubscriber implements CommandSubscriberInterface
 
     private function logQuery(CommandSucceededEvent|CommandFailedEvent $event): void
     {
+        $connection = $this->connection->get();
+        if ($connection === null) {
+            unset($this->commands[$event->getOperationId()]);
+
+            return;
+        }
+
         $startedEvent = $this->commands[$event->getOperationId()];
         unset($this->commands[$event->getOperationId()]);
 
@@ -52,6 +64,6 @@ final class CommandSubscriber implements CommandSubscriberInterface
             }
         }
 
-        $this->connection->logQuery(Document::fromPHP($command)->toCanonicalExtendedJSON(), [], $event->getDurationMicros() / 1000);
+        $connection->logQuery(Document::fromPHP($command)->toCanonicalExtendedJSON(), [], $event->getDurationMicros() / 1000);
     }
 }
