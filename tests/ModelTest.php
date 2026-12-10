@@ -351,6 +351,20 @@ class ModelTest extends TestCase
         $this->assertInstanceOf(User::class, $users[0]);
     }
 
+    public function testSelectDistinct(): void
+    {
+        User::insert([
+            ['name' => 'John Doe', 'profile' => ['rating' => 6.4]],
+            ['name' => 'Jane Doe', 'profile' => ['rating' => 6.4]],
+            ['name' => 'Joe Doe', 'profile' => ['rating' => 7.1]],
+        ]);
+
+        $ratings = User::select('profile.rating')->distinct()->get();
+
+        $this->assertCount(2, $ratings);
+        $this->assertEqualsCanonicalizing([6.4, 7.1], $ratings->map(fn (User $user) => $user->getAttributes()[0])->all());
+    }
+
     public function testFirst(): void
     {
         User::insert([
