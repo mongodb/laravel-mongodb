@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel\Tests;
 
+use Closure;
 use Illuminate\Support\Facades\Validator;
 use MongoDB\BSON\Regex;
 use MongoDB\Laravel\Tests\Models\User;
@@ -145,10 +146,19 @@ class ValidationTest extends TestCase
                 return $this;
             }
 
-            public function where($column, $value)
+            public function where($column, $value = null)
             {
-                $this->value = $value;
+                if ($column instanceof Closure) {
+                    $column($this);
+                } else {
+                    $this->value = $value;
+                }
 
+                return $this;
+            }
+
+            public function orWhere($column, $value)
+            {
                 return $this;
             }
 
@@ -173,5 +183,28 @@ class ValidationTest extends TestCase
 
         $this->assertInstanceOf(Regex::class, $query->value);
         $this->assertSame('i', $query->value->getFlags());
+    }
+
+    public function testNonStringValues(): void
+    {
+        $user = User::create(['name' => 'John Doe', 'age' => 25]);
+
+        $validator = Validator::make(['id' => $user->id], ['id' => 'exists:users,_id']);
+        $this->assertFalse($validator->fails());
+
+        $validator = Validator::make(['id' => [$user->id]], ['id' => 'exists:users,id']);
+        $this->assertFalse($validator->fails());
+
+        $validator = Validator::make(['age' => 25], ['age' => 'exists:users']);
+        $this->assertFalse($validator->fails());
+
+        $validator = Validator::make(['age' => 30], ['age' => 'exists:users']);
+        $this->assertTrue($validator->fails());
+
+        $validator = Validator::make(['age' => 25], ['age' => 'unique:users']);
+        $this->assertTrue($validator->fails());
+
+        $validator = Validator::make(['age' => [25]], ['age' => 'exists:users']);
+        $this->assertFalse($validator->fails());
     }
 }
