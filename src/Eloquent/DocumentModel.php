@@ -276,7 +276,10 @@ trait DocumentModel
         }
 
         // The reserved field is written by the server, drop it from the model.
-        unset($attributes[AutoEncryption::SAFE_CONTENT_FIELD]);
+        // A distinct query returns scalar values instead of documents.
+        if (is_array($attributes)) {
+            unset($attributes[AutoEncryption::SAFE_CONTENT_FIELD]);
+        }
 
         return parent::newFromBuilder($attributes, $connection);
     }
