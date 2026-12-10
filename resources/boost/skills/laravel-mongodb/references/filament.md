@@ -34,6 +34,11 @@ other relation aggregates, see `references/query-builder.md`.
 Displaying an aggregate column also works on `hasOneThrough` and `hasManyThrough`.
 `morphTo` and hybrid relations are unsupported on both paths.
 
+To sort or filter by an aggregate over a through relation, model it without the through model:
+
+- Store the through key on the related documents, so a direct `hasMany` replaces the through relation.
+- Store the aggregate on the parent, for example `animals_count`, and sort and filter on that field.
+
 The callback of `counts()`, `sum()`, `avg()`, `min()`, `max()` and `exists()`, and of
 `modifyRelationshipQueryUsing()`, throws a `LogicException` for:
 
