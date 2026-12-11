@@ -20,6 +20,8 @@ use MongoDB\BSON\UTCDateTime;
 use MongoDB\Laravel\Relations\EmbedsOneOrMany;
 use MongoDB\Laravel\Tests\Models\Address;
 use MongoDB\Laravel\Tests\Models\Book;
+use MongoDB\Laravel\Tests\Models\EagerLoadedUser;
+use MongoDB\Laravel\Tests\Models\EagerLoadedUserCount;
 use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -37,6 +39,8 @@ class EmbeddedRelationsTest extends TestCase
         Mockery::close();
         Carbon::setTestNow();
         User::truncate();
+        EagerLoadedUser::truncate();
+        EagerLoadedUserCount::truncate();
 
         parent::tearDown();
     }
@@ -1651,5 +1655,86 @@ class EmbeddedRelationsTest extends TestCase
         $this->expectExceptionMessage('A "$expr" constraint is not supported on an embedded relation');
 
         User::whereHas('father', fn ($query) => $query->whereRaw(['$expr' => ['$eq' => ['$name', 'Mark']]]));
+    }
+
+    public function testEmbedsManyWritesWithParentEagerLoad(): void
+    {
+        $user = EagerLoadedUser::create(['name' => 'John Doe']);
+
+        $address = new Address(['city' => 'London']);
+        $user->locations()->attach($address);
+        $this->assertNotNull($address->id);
+
+        $user->locations()->save(new Address(['city' => 'Paris']));
+        $user->locations()->create(['city' => 'Lyon']);
+
+        $user = EagerLoadedUser::find($user->id);
+        $this->assertTrue($user->relationLoaded('locations'));
+        $this->assertEquals(['London', 'Paris', 'Lyon'], $user->locations->pluck('city')->all());
+    }
+
+    public function testEmbedsOneCreateWithParentEagerLoad(): void
+    {
+        $user = EagerLoadedUser::create(['name' => 'John Doe']);
+
+        $user->mentor()->create(['name' => 'Mark Doe']);
+
+        $user = EagerLoadedUser::find($user->id);
+        $this->assertTrue($user->relationLoaded('mentor'));
+        $this->assertEquals('Mark Doe', $user->mentor->name);
+    }
+
+    public function testEmbedsManyWithCountOnParent(): void
+    {
+        $user = EagerLoadedUserCount::create(['name' => 'John Doe']);
+        $user->locations()->create(['city' => 'London']);
+
+        $user = EagerLoadedUserCount::find($user->id);
+        $this->assertEquals(1, $user->locations_count);
+        $this->assertEquals(1, $user->toArray()['locations_count']);
+    }
+
+    public function testParentWithStillEagerLoadsEmbeddedRelations(): void
+    {
+        $user = EagerLoadedUser::create(['name' => 'John Doe']);
+        $user->locations()->create(['city' => 'London']);
+        $user->mentor()->create(['name' => 'Mark Doe']);
+
+        $user = EagerLoadedUser::find($user->id);
+
+        $this->assertTrue($user->relationLoaded('locations'));
+        $this->assertTrue($user->relationLoaded('mentor'));
+
+        $serialized = $user->toArray();
+        $this->assertArrayHasKey('locations', $serialized);
+        $this->assertArrayHasKey('mentor', $serialized);
+        $this->assertIsArray($serialized['locations']);
+        $this->assertIsArray($serialized['mentor']);
+    }
+
+    public function testNestedEagerLoadIsNotAppliedToEmbeddedModels(): void
+    {
+        $user    = User::create(['name' => 'John Doe']);
+        $country = $user->addresses()->create(['country' => 'France']);
+        $country->addresses()->create(['city' => 'Paris']);
+
+        $loaded = User::with('addresses.addresses')->find($user->id);
+        $child  = $loaded->addresses->first();
+
+        $this->assertFalse($child->relationLoaded('addresses'));
+        $this->assertSame('Paris', $child->addresses->first()->city);
+    }
+
+    public function testExplicitNestedEagerLoadOnTheRelation(): void
+    {
+        $user    = User::create(['name' => 'John Doe']);
+        $country = $user->addresses()->create(['country' => 'France']);
+        $country->addresses()->create(['city' => 'Paris']);
+
+        $addresses = $user->addresses()->with('addresses')->get();
+
+        $child = $addresses->first();
+        $this->assertTrue($child->relationLoaded('addresses'));
+        $this->assertSame('Paris', $child->addresses->first()->city);
     }
 }
