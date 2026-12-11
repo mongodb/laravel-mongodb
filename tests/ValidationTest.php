@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Validator;
 use MongoDB\BSON\Regex;
 use MongoDB\Laravel\Tests\Models\User;
 use MongoDB\Laravel\Validation\DatabasePresenceVerifier;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+use function func_num_args;
 
 class ValidationTest extends TestCase
 {
@@ -140,25 +143,38 @@ class ValidationTest extends TestCase
     {
         $query = new class {
             public $value;
+            public $orValue;
 
             public function useWritePdo()
             {
                 return $this;
             }
 
-            public function where($column, $value = null)
+            public function where($column, $operator = null, $value = null)
             {
                 if ($column instanceof Closure) {
                     $column($this);
-                } else {
-                    $this->value = $value;
+
+                    return $this;
                 }
+
+                if (func_num_args() === 2) {
+                    $value = $operator;
+                }
+
+                $this->value = $value;
 
                 return $this;
             }
 
-            public function orWhere($column, $value)
+            public function orWhere($column, $operator = null, $value = null)
             {
+                if (func_num_args() === 2) {
+                    $value = $operator;
+                }
+
+                $this->orValue = $value;
+
                 return $this;
             }
 
@@ -183,29 +199,37 @@ class ValidationTest extends TestCase
 
         $this->assertInstanceOf(Regex::class, $query->value);
         $this->assertSame('i', $query->value->getFlags());
+        $this->assertSame('John Doe', $query->orValue);
     }
 
-    public function testNonStringValues(): void
+    public function testIdValueExists(): void
     {
         $user = User::create(['name' => 'John Doe', 'age' => 25]);
 
+        // The id attribute is a hex string, cast to ObjectId by the query builder
         $validator = Validator::make(['id' => $user->id], ['id' => 'exists:users,_id']);
         $this->assertFalse($validator->fails());
 
         $validator = Validator::make(['id' => [$user->id]], ['id' => 'exists:users,id']);
         $this->assertFalse($validator->fails());
+    }
 
-        $validator = Validator::make(['age' => 25], ['age' => 'exists:users']);
-        $this->assertFalse($validator->fails());
+    #[DataProvider('provideNonStringValues')]
+    public function testNonStringValue(string $rule, mixed $value, bool $expectedFails): void
+    {
+        User::create(['name' => 'John Doe', 'age' => 25]);
 
-        $validator = Validator::make(['age' => 30], ['age' => 'exists:users']);
-        $this->assertTrue($validator->fails());
+        $validator = Validator::make(['age' => $value], ['age' => $rule]);
 
-        $validator = Validator::make(['age' => 25], ['age' => 'unique:users']);
-        $this->assertTrue($validator->fails());
+        $this->assertSame($expectedFails, $validator->fails());
+    }
 
-        $validator = Validator::make(['age' => [25]], ['age' => 'exists:users']);
-        $this->assertFalse($validator->fails());
+    public static function provideNonStringValues(): iterable
+    {
+        yield 'exists on a matching value' => ['exists:users', 25, false];
+        yield 'exists on a missing value' => ['exists:users', 30, true];
+        yield 'unique on an existing value' => ['unique:users', 25, true];
+        yield 'exists on an array of values' => ['exists:users', [25], false];
     }
 
     public function testArrayValueIsNotReadAsAnOperatorDocument(): void
