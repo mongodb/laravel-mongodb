@@ -542,7 +542,12 @@ class Builder extends BaseBuilder
                     $aggregations = blank($this->aggregate['columns']) ? [] : $this->aggregate['columns'];
 
                     if ($column === '*' && $function === 'count' && ! $this->groups) {
-                        $options = $this->inheritConnectionOptions($this->options);
+                        $options = $this->options;
+                        if ($this->hint) {
+                            $options += ['hint' => $this->hint];
+                        }
+
+                        $options = $this->inheritConnectionOptions($options);
 
                         return ['countDocuments' => [$wheres, $options]];
                     }
@@ -607,6 +612,10 @@ class Builder extends BaseBuilder
             $options = [
                 'typeMap' => ['root' => 'object', 'document' => 'array'],
             ];
+
+            if ($this->hint) {
+                $options['hint'] = $this->hint;
+            }
 
             // Add custom query options
             if (count($this->options)) {
