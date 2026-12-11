@@ -207,4 +207,14 @@ class ValidationTest extends TestCase
         $validator = Validator::make(['age' => [25]], ['age' => 'exists:users']);
         $this->assertFalse($validator->fails());
     }
+
+    public function testArrayValueIsNotReadAsAnOperatorDocument(): void
+    {
+        User::create(['name' => 'John Doe']);
+
+        // A submitted array must be compared as a literal value, never read as
+        // an MQL operator document, which would let a request bypass the check.
+        $validator = Validator::make(['name' => ['$ne' => null]], ['name' => 'unique:users']);
+        $this->assertFalse($validator->fails());
+    }
 }

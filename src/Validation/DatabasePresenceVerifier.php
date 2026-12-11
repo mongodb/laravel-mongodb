@@ -26,7 +26,8 @@ class DatabasePresenceVerifier extends \Illuminate\Validation\DatabasePresenceVe
             $regex = new Regex('^' . preg_quote($value) . '$', 'i');
             $query->where(fn ($query) => $query->where($column, $regex)->orWhere($column, $value));
         } else {
-            $query->where($column, $value);
+            // The 3-argument form rejects an operator document read from unvalidated input
+            $query->where($column, '=', $value);
         }
 
         if ($excludeId !== null && $excludeId !== 'NULL') {
