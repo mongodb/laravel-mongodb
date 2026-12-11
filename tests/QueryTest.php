@@ -712,6 +712,20 @@ class QueryTest extends TestCase
         $this->assertCount(2, Scoped::withoutGlobalScopes()->where(['name' => 'Jimmy'])->get());
     }
 
+    #[TestWith(['drop'])]
+    #[TestWith(['unset'])]
+    public function testFieldRemovalRespectsGlobalScopes(string $method): void
+    {
+        Scoped::create(['favorite' => true, 'name' => 'visible']);
+        Scoped::create(['favorite' => false, 'name' => 'hidden']);
+
+        $modified = Scoped::query()->$method('name');
+
+        $this->assertSame('hidden', Scoped::withoutGlobalScopes()->where('favorite', false)->first()->name);
+        $this->assertNull(Scoped::first()->name);
+        $this->assertSame(1, $modified);
+    }
+
     public function testUnsorted(): void
     {
         $unsortedResults = User::get();

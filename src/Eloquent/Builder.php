@@ -83,6 +83,7 @@ class Builder extends EloquentBuilder
         'count',
         'dd',
         'doesntexist',
+        'drop',
         'dump',
         'exists',
         'getbindings',
@@ -101,6 +102,7 @@ class Builder extends EloquentBuilder
         'raw',
         'sum',
         'tomql',
+        'unset',
     ];
 
     /**
