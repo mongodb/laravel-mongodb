@@ -94,6 +94,23 @@ class User extends Model implements AuthenticatableContract, CanResetPasswordCon
         return $this->hasOne(SqlRole::class);
     }
 
+    public function latestRole()
+    {
+        return $this->hasOne(Role::class)->latestOfMany();
+    }
+
+    public function oldestRole()
+    {
+        return $this->hasOne(Role::class)->oldestOfMany();
+    }
+
+    public function topRole()
+    {
+        return $this->hasOne(Role::class)->ofMany(['level' => 'max'], function (Builder $query) {
+            $query->where('type', '!=', 'banned');
+        });
+    }
+
     public function clients()
     {
         return $this->belongsToMany(Client::class);

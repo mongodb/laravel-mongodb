@@ -40,6 +40,11 @@ class Client extends Model
         return $this->morphOne(Photo::class, 'has_image');
     }
 
+    public function latestPhoto(): MorphOne
+    {
+        return $this->morphOne(Photo::class, 'has_image')->latestOfMany();
+    }
+
     public function addresses(): HasMany
     {
         return $this->hasMany(Address::class, 'data.client_id', 'data.client_id');
