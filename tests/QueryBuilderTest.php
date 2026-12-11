@@ -647,6 +647,52 @@ class QueryBuilderTest extends TestCase
         $this->assertEquals(1, DB::table('users')->count());
     }
 
+    public function testDeleteHonorsCollationFromOptions(): void
+    {
+        DB::table('users')->insert([
+            ['name' => 'John'],
+            ['name' => 'Jane'],
+        ]);
+
+        $deleted = DB::table('users')
+            ->where('name', 'john')
+            ->options(['collation' => ['locale' => 'en', 'strength' => 2]])
+            ->delete();
+
+        $this->assertSame(1, $deleted);
+        $this->assertSame(['Jane'], DB::table('users')->orderBy('name')->pluck('name')->all());
+    }
+
+    public function testUpdateHonorsCollationFromOptions(): void
+    {
+        DB::table('users')->insert([
+            ['name' => 'John', 'age' => 1],
+            ['name' => 'Jane', 'age' => 1],
+        ]);
+
+        $updated = DB::table('users')
+            ->where('name', 'john')
+            ->options(['collation' => ['locale' => 'en', 'strength' => 2]])
+            ->update(['age' => 2]);
+
+        $this->assertSame(1, $updated);
+        $this->assertSame(2, DB::table('users')->where('name', 'John')->value('age'));
+        $this->assertSame(1, DB::table('users')->where('name', 'Jane')->value('age'));
+    }
+
+    public function testUpdateOptionsArgumentOverridesQueryCollation(): void
+    {
+        DB::table('users')->insert(['name' => 'John', 'age' => 1]);
+
+        $updated = DB::table('users')
+            ->where('name', 'john')
+            ->options(['collation' => ['locale' => 'en', 'strength' => 2]])
+            ->update(['age' => 2], ['collation' => ['locale' => 'en', 'strength' => 3]]);
+
+        $this->assertSame(0, $updated);
+        $this->assertSame(1, DB::table('users')->where('name', 'John')->value('age'));
+    }
+
     public static function provideReadOperationsRestrictedByBeforeQuery(): array
     {
         return [
