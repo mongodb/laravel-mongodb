@@ -235,7 +235,7 @@ class ConnectionAutoEncryptionTest extends TestCase
             'patients' => ['fields' => [['path' => 'ssn', 'bsonType' => 'string']]],
         ]);
 
-        $this->assertSame('unittest.patients/ssn', $normalized['patients']['fields'][0]['keyAltName']);
+        $this->assertSame($this->defaultKeyAltName('patients', 'ssn'), $normalized['patients']['fields'][0]['keyAltName']);
     }
 
     public function testNormalizeEncryptedFieldsMapPreservesExplicitKeyAltName(): void
@@ -270,7 +270,7 @@ class ConnectionAutoEncryptionTest extends TestCase
         $ssn = $byPath['ssn'];
         $this->assertSame('string', $ssn['bsonType']);
         $this->assertSame('equality', $ssn['queries'][0]['queryType']);
-        $this->assertSame('unittest.patients/ssn', $ssn['keyAltName']);
+        $this->assertSame($this->defaultKeyAltName('patients', 'ssn'), $ssn['keyAltName']);
 
         $billing = $byPath['billing'];
         $this->assertSame('object', $billing['bsonType']);
@@ -346,12 +346,12 @@ class ConnectionAutoEncryptionTest extends TestCase
         $keyId = $first['patients']['fields'][0]['keyId'];
         $this->assertArrayHasKey('keyId', $first['patients']['fields'][0]);
 
-        // Idempotent: the second call reuses the key generated under "unittest.patients/ssn".
+        // Idempotent: the second call reuses the key generated under the default alternate name.
         $this->assertSame($keyId->getData(), $second['patients']['fields'][0]['keyId']->getData());
 
         // The default alternate name used to bind the key.
         $normalized = $connection->encryption()->normalizeEncryptedFieldsMap($map);
-        $this->assertSame('unittest.patients/ssn', $normalized['patients']['fields'][0]['keyAltName']);
+        $this->assertSame($this->defaultKeyAltName('patients', 'ssn'), $normalized['patients']['fields'][0]['keyAltName']);
     }
 
     /**
@@ -419,6 +419,15 @@ class ConnectionAutoEncryptionTest extends TestCase
             'kmsProviders' => $this->localKmsProviders(),
             'extraOptions' => $this->extraOptions(),
         ]);
+    }
+
+    /**
+     * The default key alt name, "<database>.<collection>/<path>", built on the
+     * database configured for the test connection. See DRIVERS-3637.
+     */
+    private function defaultKeyAltName(string $collection, string $path): string
+    {
+        return $this->connectionConfig()['database'] . '.' . $collection . '/' . $path;
     }
 
     /**
