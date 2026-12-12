@@ -235,7 +235,7 @@ class ConnectionAutoEncryptionTest extends TestCase
             'patients' => ['fields' => [['path' => 'ssn', 'bsonType' => 'string']]],
         ]);
 
-        $this->assertSame($this->defaultKeyAltName('patients', 'ssn'), $normalized['patients']['fields'][0]['keyAltName']);
+        $this->assertDefaultKeyAltName($normalized['patients']['fields'][0]['keyAltName']);
     }
 
     public function testNormalizeEncryptedFieldsMapPreservesExplicitKeyAltName(): void
@@ -270,7 +270,7 @@ class ConnectionAutoEncryptionTest extends TestCase
         $ssn = $byPath['ssn'];
         $this->assertSame('string', $ssn['bsonType']);
         $this->assertSame('equality', $ssn['queries'][0]['queryType']);
-        $this->assertSame($this->defaultKeyAltName('patients', 'ssn'), $ssn['keyAltName']);
+        $this->assertDefaultKeyAltName($ssn['keyAltName']);
 
         $billing = $byPath['billing'];
         $this->assertSame('object', $billing['bsonType']);
@@ -351,7 +351,7 @@ class ConnectionAutoEncryptionTest extends TestCase
 
         // The default alternate name used to bind the key.
         $normalized = $connection->encryption()->normalizeEncryptedFieldsMap($map);
-        $this->assertSame($this->defaultKeyAltName('patients', 'ssn'), $normalized['patients']['fields'][0]['keyAltName']);
+        $this->assertDefaultKeyAltName($normalized['patients']['fields'][0]['keyAltName']);
     }
 
     /**
@@ -422,12 +422,14 @@ class ConnectionAutoEncryptionTest extends TestCase
     }
 
     /**
-     * The default key alt name, "<database>.<collection>/<path>", built on the
-     * database configured for the test connection. See DRIVERS-3637.
+     * Assert the field uses the default key alt name, "<database>.patients/ssn",
+     * built on the database configured for the test connection. See DRIVERS-3637.
      */
-    private function defaultKeyAltName(string $collection, string $path): string
+    private function assertDefaultKeyAltName(string $keyAltName): void
     {
-        return $this->connectionConfig()['database'] . '.' . $collection . '/' . $path;
+        $database = $this->connectionConfig()['database'];
+
+        $this->assertSame($database . '.patients/ssn', $keyAltName);
     }
 
     /**
