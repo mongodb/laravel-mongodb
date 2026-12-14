@@ -10,6 +10,7 @@ use Carbon\CarbonPeriod;
 use Closure;
 use Illuminate\Database\Query\Builder as BaseBuilder;
 use Illuminate\Database\Query\Expression;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -30,6 +31,7 @@ use MongoDB\Builder\Type\QueryInterface;
 use MongoDB\Builder\Type\SearchOperatorInterface;
 use MongoDB\Builder\Type\StageInterface;
 use MongoDB\Driver\Cursor;
+use MongoDB\Driver\Exception\BulkWriteException;
 use MongoDB\Driver\Exception\ServerException;
 use MongoDB\Driver\ReadPreference;
 use MongoDB\Laravel\Connection;
@@ -100,6 +102,8 @@ use const PREG_UNMATCHED_AS_NULL;
 class Builder extends BaseBuilder
 {
     private const REGEX_DELIMITERS = ['/', '#', '~'];
+
+    private const DUPLICATE_KEY_ERROR = 11000;
 
     /** Internal sentinel so array-of-wheres calls skip the $eq hardening. */
     private const UNSAFE_FIELD_QUERY = 'unsafe-field-query';
@@ -981,7 +985,11 @@ class Builder extends BaseBuilder
 
         $options = $this->inheritConnectionOptions();
 
-        $result = $this->collection->insertMany($values, $options);
+        try {
+            $result = $this->collection->insertMany($values, $options);
+        } catch (BulkWriteException $e) {
+            throw count($values) === 1 ? $this->insertException($e) : $e;
+        }
 
         return $result->isAcknowledged();
     }
@@ -996,7 +1004,11 @@ class Builder extends BaseBuilder
 
         $values = $this->grammar->prepareFieldsForQuery($values);
 
-        $result = $this->collection->insertOne($values, $options);
+        try {
+            $result = $this->collection->insertOne($values, $options);
+        } catch (BulkWriteException $e) {
+            throw $this->insertException($e);
+        }
 
         if (! $result->isAcknowledged()) {
             return null;
@@ -1006,6 +1018,20 @@ class Builder extends BaseBuilder
             '_id', 'id', null => $result->getInsertedId(),
             default => $values[$sequence],
         };
+    }
+
+    private function insertException(BulkWriteException $exception): BulkWriteException|UniqueConstraintViolationException
+    {
+        if ($exception->getCode() !== self::DUPLICATE_KEY_ERROR || $exception->getWriteResult()->getWriteConcernError() !== null) {
+            return $exception;
+        }
+
+        return new UniqueConstraintViolationException(
+            $this->connection->getName(),
+            'insert into ' . $this->collection->getNamespace(),
+            [],
+            $exception,
+        );
     }
 
     /** @inheritdoc */

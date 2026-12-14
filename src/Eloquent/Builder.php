@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Pagination\Cursor;
 use Illuminate\Pagination\CursorPaginator;
 use LogicException;
@@ -17,7 +18,6 @@ use MongoDB\Builder\Expression;
 use MongoDB\Builder\Type\QueryInterface;
 use MongoDB\Builder\Type\SearchOperatorInterface;
 use MongoDB\Driver\CursorInterface;
-use MongoDB\Driver\Exception\BulkWriteException;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Helpers\FiltersEagerLoadedEmbeddedRelations;
 use MongoDB\Laravel\Helpers\QueriesRelationshipAggregates;
@@ -63,8 +63,6 @@ class Builder extends EloquentBuilder
     use FiltersEagerLoadedEmbeddedRelations;
     use QueriesRelationships;
     use QueriesRelationshipAggregates;
-
-    private const DUPLICATE_KEY_ERROR = 11000;
 
     /** @var int<0, max> */
     private static int $relationAggregateSequence = 0;
@@ -619,12 +617,8 @@ class Builder extends EloquentBuilder
 
         try {
             return $this->create(array_replace($attributes, value($values)));
-        } catch (BulkWriteException $e) {
-            if ($e->getCode() === self::DUPLICATE_KEY_ERROR) {
-                return $this->where($attributes)->first() ?? throw $e;
-            }
-
-            throw $e;
+        } catch (UniqueConstraintViolationException $e) {
+            return $this->where($attributes)->first() ?? throw $e;
         }
     }
 
