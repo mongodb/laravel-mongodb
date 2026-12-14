@@ -4,19 +4,17 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel\Relations;
 
-use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
-use InvalidArgumentException;
 use MongoDB\Laravel\Query\BsonValueKey;
 use Override;
 
-use function array_key_exists;
+use function array_key_first;
 use function array_map;
-use function in_array;
+use function assert;
+use function is_array;
 use function is_string;
-use function sprintf;
 use function strtolower;
 
 /**
@@ -29,52 +27,59 @@ trait ResolvesOneOfMany
 {
     /** @inheritdoc */
     #[Override]
-    public function ofMany($column = 'id', $aggregate = 'MAX', $relation = null)
+    protected function newOneOfManySubQuery($groupBy, $columns = null, $aggregate = null)
     {
-        $this->isOneOfMany = true;
+        $candidate = $this->oneOfManySubQuery;
 
-        $this->relationName = $relation ?: $this->getDefaultOneOfManyJoinAlias(
-            $this->guessRelationship(),
-        );
+        if ($candidate === null) {
+            $candidate = $this->query->getModel()
+                ->newQuery()
+                ->withoutGlobalScopes($this->removedScopes());
 
-        $keyName = $this->query->getModel()->getKeyName();
+            $this->orderOneOfManyColumn($candidate, $columns, $aggregate);
+            $this->addOneOfManySubQueryConstraints($candidate, column: null, aggregate: $aggregate);
 
-        $columns = is_string($column) ? [
-            $column => $aggregate,
-            $keyName => $aggregate,
-        ] : $column;
-
-        if (! array_key_exists($keyName, $columns)) {
-            $columns[$keyName] = 'MAX';
+            return $candidate;
         }
 
-        $subQuery = $this->query->getModel()
-            ->newQuery()
-            ->withoutGlobalScopes($this->removedScopes());
+        // ofMany() adds one sort column per call and runs its closure on every
+        // returned query. Later sorts belong on the candidate that is executed;
+        // the clone absorbs the repeated closure.
+        $this->orderOneOfManyColumn($candidate, $columns, $aggregate);
 
-        foreach ($columns as $name => $function) {
-            if (! in_array(strtolower($function), ['min', 'max'])) {
-                throw new InvalidArgumentException(sprintf('Invalid aggregate [%s] used within ofMany relation. Available aggregates: MIN, MAX', $function));
-            }
+        return $candidate->clone();
+    }
 
-            $subQuery->orderBy($name, strtolower($function) === 'max' ? 'desc' : 'asc');
+    /** @inheritdoc */
+    #[Override]
+    protected function addOneOfManyJoinSubQuery(Builder $parent, Builder $subQuery, $on)
+    {
+        // The per-column queries share one sorted candidate. Only the join onto
+        // the relation query is real: it keeps the first document of each parent.
+        if ($parent !== $this->query) {
+            return;
         }
 
-        $this->addOneOfManySubQueryConstraints($subQuery);
+        $candidate = $this->oneOfManySubQuery ?? $subQuery;
 
-        if ($aggregate instanceof Closure) {
-            $aggregate($subQuery);
-        }
+        $parent->beforeQuery(function (QueryBuilder $query) use ($candidate): void {
+            $candidate->applyBeforeQueryCallbacks();
 
-        $this->oneOfManySubQuery = $subQuery;
-
-        $this->query->beforeQuery(function (QueryBuilder $query) use ($subQuery): void {
-            $query->whereIn($this->related->getKeyName(), $this->pickOneOfManyKeys($subQuery));
+            $query->whereIn($this->related->getKeyName(), $this->pickOneOfManyKeys($candidate));
         });
+    }
 
-        $this->addConstraints();
+    /** @param array<mixed>|null $columns */
+    private function orderOneOfManyColumn(Builder $subQuery, mixed $columns, mixed $aggregate): void
+    {
+        if (! is_array($columns) || $columns === []) {
+            return;
+        }
 
-        return $this;
+        $column = $columns[array_key_first($columns)];
+        assert(is_string($column));
+
+        $subQuery->orderBy($column, strtolower((string) $aggregate) === 'max' ? 'desc' : 'asc');
     }
 
     /** @return list<mixed> */

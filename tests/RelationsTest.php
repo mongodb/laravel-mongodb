@@ -1376,6 +1376,20 @@ class RelationsTest extends TestCase
         $this->assertSame(['user', 'admin', 'admin'], [$users[1]->latestRole->type, $users[1]->oldestRole->type, $users[1]->topRole->type]);
     }
 
+    public function testHasOneOfManyBreaksTiesOnTheKey(): void
+    {
+        $jane = User::create(['name' => 'Jane Doe']);
+        $john = User::create(['name' => 'John Doe']);
+        Role::create(['type' => 'only', 'level' => 9, 'user_id' => $jane->id]);
+        Role::create(['type' => 'earlier', 'level' => 5, 'user_id' => $john->id]);
+        Role::create(['type' => 'later', 'level' => 5, 'user_id' => $john->id]);
+
+        $this->assertSame('later', $john->topRole->type);
+
+        $users = User::with('topRole')->orderBy('name')->get();
+        $this->assertSame(['only', 'later'], [$users[0]->topRole->type, $users[1]->topRole->type]);
+    }
+
     public function testHasOneOfManyConstraintsApplyToThePickedDocument(): void
     {
         $john = User::create(['name' => 'John Doe']);
