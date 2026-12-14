@@ -108,6 +108,55 @@ class QueryBuilderTest extends TestCase
         $this->assertCount(1, $users);
     }
 
+    public function testExplainFind(): void
+    {
+        DB::table('users')->insert([['age' => 18], ['age' => 21], ['age' => 25]]);
+        $query = DB::table('users')->where('age', '>=', 21)->orderBy('age')->limit(1);
+
+        $explanation = $query->explain();
+
+        self::assertInstanceOf(LaravelCollection::class, $explanation);
+        self::assertCount(1, $explanation);
+        $plan = $explanation->first();
+        self::assertArrayHasKey('winningPlan', $plan['queryPlanner']);
+        self::assertEquals(['age' => ['$gte' => 21]], $plan['queryPlanner']['parsedQuery']);
+        self::assertArrayHasKey('executionStats', $plan);
+        self::assertIsArray($plan['executionStats']);
+        self::assertSame(1, $plan['executionStats']['nReturned']);
+        self::assertArrayHasKey('allPlansExecution', $plan['executionStats']);
+        self::assertEquals(21, $query->first()->age);
+    }
+
+    public function testExplainEloquentAppliesGlobalScopes(): void
+    {
+        User::insert([['age' => 18], ['age' => 21]]);
+        $query = User::query()->withGlobalScope('adults', static fn ($builder) => $builder->where('age', '>=', 21));
+
+        $plan = $query->explain()->first();
+
+        self::assertEquals(['age' => ['$gte' => 21]], $plan['queryPlanner']['parsedQuery']);
+        self::assertEquals(1, $plan['executionStats']['nReturned']);
+    }
+
+    public function testExplainAggregationEncodesBuilderStages(): void
+    {
+        $plan = DB::table('users')
+            ->addInternalStage(Stage::match(['age' => ['$gte' => 21]]))
+            ->explain()
+            ->first();
+
+        self::assertEquals(['age' => ['$gte' => 21]], $plan['queryPlanner']['parsedQuery']);
+    }
+
+    public function testExplainDistinct(): void
+    {
+        DB::table('users')->insert([['age' => 18], ['age' => 21]]);
+        $plan = DB::table('users')->select('age')->where('age', '>=', 21)->distinct()->explain()->first();
+
+        self::assertArrayHasKey('winningPlan', $plan['queryPlanner']);
+        self::assertEquals(['age' => ['$gte' => 21]], $plan['queryPlanner']['parsedQuery']);
+    }
+
     public function testGetWithSortLimitAndSkipOptions(): void
     {
         DB::table('users')->insert([

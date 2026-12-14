@@ -86,6 +86,7 @@ class Builder extends EloquentBuilder
         'drop',
         'dump',
         'exists',
+        'explain',
         'getbindings',
         'getconnection',
         'getgrammar',
