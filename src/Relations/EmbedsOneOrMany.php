@@ -13,13 +13,16 @@ use Illuminate\Database\Query\Expression;
 use MongoDB\Driver\Exception\LogicException;
 use MongoDB\Laravel\Eloquent\Model as DocumentModel;
 use MongoDB\Laravel\Encryption\EncryptedFieldTypes;
+use MongoDB\Laravel\Helpers\LoadsNestedEmbeddedEagerLoads;
 use Override;
 use Throwable;
 
 use function array_merge;
 use function assert;
 use function count;
+use function in_array;
 use function is_array;
+use function is_string;
 use function str_starts_with;
 use function throw_if;
 
@@ -82,7 +85,11 @@ abstract class EmbedsOneOrMany extends Relation
         // If this is a nested relation, we need to get the parent query instead.
         $parentRelation = $this->getParentRelation();
         if ($parentRelation) {
-            $this->query = $parentRelation->getQuery();
+            // Keep a separate query instance, without the eager loads: the nested eager loads
+            // of with('parent.child') are read back by the parent relation's match(), and the
+            // nested relation must not apply them again while hydrating its own models.
+            $this->query = clone $parentRelation->getQuery();
+            $this->query->setEagerLoads([]);
         }
     }
 
@@ -111,6 +118,9 @@ abstract class EmbedsOneOrMany extends Relation
 
             $model->setRelation($relation, $results);
         }
+
+        assert(is_string($relation));
+        LoadsNestedEmbeddedEagerLoads::onModels($this, $models, $relation);
 
         return $models;
     }
@@ -398,7 +408,12 @@ abstract class EmbedsOneOrMany extends Relation
         }
 
         if (count($models) > 0) {
-            $models = $this->eagerLoadRelations($models);
+            // An EmbedsOne relation without a result hydrates to null. match() reads the results
+            // back from each parent model, so the null entry is valid here; it must not go
+            // through eagerLoadRelations(), which calls methods on every model.
+            if (! in_array(null, $models, true)) {
+                $models = $this->eagerLoadRelations($models);
+            }
         }
 
         return $this->related->newCollection($models);
@@ -448,9 +463,10 @@ abstract class EmbedsOneOrMany extends Relation
     #[Override]
     public function getQuery()
     {
-        // Because we are sharing this relation instance to models, we need
-        // to make sure we use separate query instances.
-        return clone $this->query;
+        // Return the relation query itself, like a regular Eloquent relation does. The builder
+        // attaches the nested eager loads of with('parent.child') to this query, and match()
+        // reads them back to eager load the nested embedded relations.
+        return $this->query;
     }
 
     /** @inheritdoc */

@@ -47,7 +47,7 @@ trait FiltersEagerLoadedEmbeddedRelations
         }
 
         if (array_key_exists($name, $this->narrowedEmbeddedRelations)) {
-            return $this->withNarrowedDocuments($models, $name, $this->narrowedEmbeddedRelations[$name]);
+            return $this->withNarrowedDocuments($models, $name, $this->narrowedEmbeddedRelations[$name], $relation);
         }
 
         if (! self::narrowsTheDocuments(self::embeddedQuery($relation, $constraints))) {
@@ -56,7 +56,7 @@ trait FiltersEagerLoadedEmbeddedRelations
 
         self::assertNotNestedEmbedding($models, $relation);
 
-        return $this->withReloadedDocuments($models, $name, $constraints);
+        return $this->withReloadedDocuments($models, $name, $constraints, $relation);
     }
 
     private function narrowEagerLoadedEmbeddedRelations(QueryBuilder $query, bool $selectionIsNarrowed): void
@@ -245,7 +245,7 @@ trait FiltersEagerLoadedEmbeddedRelations
      *
      * @return list<Model>
      */
-    private function withNarrowedDocuments(array $models, string $name, ?string $alias): array
+    private function withNarrowedDocuments(array $models, string $name, ?string $alias, EmbedsOneOrMany $relation): array
     {
         if ($alias === null) {
             return parent::eagerLoadRelation($models, $name, static fn () => null);
@@ -255,6 +255,8 @@ trait FiltersEagerLoadedEmbeddedRelations
             $model->setRelation($name, $model->{$name}()->hydrate(self::narrowedDocumentsOf($model, $alias)));
         }
 
+        LoadsNestedEmbeddedEagerLoads::onModels($relation, $models, $name);
+
         return $models;
     }
 
@@ -263,7 +265,7 @@ trait FiltersEagerLoadedEmbeddedRelations
      *
      * @return list<Model>
      */
-    private function withReloadedDocuments(array $models, string $name, Closure $constraints): array
+    private function withReloadedDocuments(array $models, string $name, Closure $constraints, EmbedsOneOrMany $relation): array
     {
         $reloading = $this->model->newModelQuery()->whereKey(collect($models)->map->getKey()->reject(static fn (mixed $key): bool => $key === null)->values()->all())->with([$name => $constraints]);
         assert($reloading instanceof self, 'Unexpected builder returned by the model, expecting ' . self::class);
@@ -274,6 +276,8 @@ trait FiltersEagerLoadedEmbeddedRelations
             $documents = $alias === null ? [] : self::narrowedDocumentsOf($reloaded->get($model->getKey()), $alias);
             $model->setRelation($name, $model->{$name}()->hydrate($documents));
         }
+
+        LoadsNestedEmbeddedEagerLoads::onModels($relation, $models, $name);
 
         return $models;
     }
