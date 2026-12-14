@@ -31,7 +31,7 @@ final class IgnoredPivotAttributes
         }
 
         trigger_error(sprintf(
-            'Since mongodb/laravel-mongodb:5.13, the pivot attributes [%s] passed to the [%s] relation are not stored: a MongoDB relation keeps only the related ids, and never has. This will throw in 6.0. %s',
+            'Since mongodb/laravel-mongodb:5.13, passing pivot attributes [%s] to the [%s] relation is deprecated, and will throw in 6.0. They were never stored: a MongoDB relation keeps only the related ids. %s',
             implode(', ', array_keys($this->attributes)),
             $this->relation->getRelationName(),
             $this->advice(),
