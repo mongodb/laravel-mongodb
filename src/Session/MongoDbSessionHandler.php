@@ -8,7 +8,9 @@ use MongoDB\BSON\Document;
 use MongoDB\BSON\UTCDateTime;
 use MongoDB\Collection;
 use Override;
+use RuntimeException;
 
+use function session_create_id;
 use function tap;
 use function time;
 
@@ -22,6 +24,18 @@ final class MongoDbSessionHandler extends DatabaseSessionHandler
     public function close(): bool
     {
         return true;
+    }
+
+    /**
+     * Get a new, random session ID.
+     *
+     * The parent declares this method from Laravel 13.44 only, so it cannot be
+     * marked #[Override]: the attribute is a fatal error when the parent does
+     * not have the method.
+     */
+    public function create_sid(): string
+    {
+        return session_create_id() ?: throw new RuntimeException('Unable to create a session ID.');
     }
 
     #[Override]

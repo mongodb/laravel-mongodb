@@ -59,4 +59,9 @@
     <rule ref="Squiz.Arrays.ArrayDeclaration.ValueNoNewline">
         <exclude-pattern>tests/Query/BuilderTest.php</exclude-pattern>
     </rule>
+
+    <!-- The session handler implements the PHP SessionHandlerInterface, which names methods in snake case -->
+    <rule ref="PSR1.Methods.CamelCapsMethodName.NotCamelCaps">
+        <exclude-pattern>src/Session/MongoDbSessionHandler.php</exclude-pattern>
+    </rule>
 </ruleset>

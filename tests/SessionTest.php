@@ -9,6 +9,8 @@ use MongoDB\Laravel\Session\MongoDbSessionHandler;
 use PHPUnit\Framework\Attributes\TestWith;
 use SessionHandlerInterface;
 
+use function method_exists;
+
 class SessionTest extends TestCase
 {
     protected function tearDown(): void
@@ -43,6 +45,22 @@ class SessionTest extends TestCase
         $handler->write($sessionId, 'bar');
         $handler->gc(-1);
         $this->assertEmpty($handler->read($sessionId));
+    }
+
+    public function testMongoDbSessionHandlerCreatesSessionId(): void
+    {
+        $handler = new MongoDbSessionHandler(
+            $this->app['db']->connection('mongodb'),
+            'sessions',
+            10,
+        );
+
+        $this->assertTrue(method_exists($handler, 'create_sid'));
+
+        $sessionId = $handler->create_sid();
+
+        $this->assertIsString($sessionId);
+        $this->assertNotSame('', $sessionId);
     }
 
     public function testDatabaseSessionHandlerRegistration()
