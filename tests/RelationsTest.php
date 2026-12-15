@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace MongoDB\Laravel\Tests;
 
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Foundation\Application;
 use InvalidArgumentException;
 use Mockery;
 use MongoDB\BSON\ObjectId;
@@ -24,6 +27,9 @@ use MongoDB\Laravel\Tests\Models\Skill;
 use MongoDB\Laravel\Tests\Models\Soft;
 use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\DataProvider;
+
+use function method_exists;
+use function version_compare;
 
 class RelationsTest extends TestCase
 {
@@ -1644,5 +1650,92 @@ class RelationsTest extends TestCase
         $names = $user->groups()->newUnattachedQuery()->pluck('name')->all();
 
         $this->assertSame([$unattached->name], $names);
+    }
+
+    public function testWithWhereHasSelectsColumns(): void
+    {
+        if (version_compare(Application::VERSION, '13.37.0', '<')) {
+            $this->markTestSkipped('withWhereHas() accepts a column selection from Laravel 13.37');
+        }
+
+        $user = User::create(['name' => 'John Doe']);
+        $user->items()->create(['type' => 'knife']);
+        $user->items()->create(['type' => 'shield']);
+        User::create(['name' => 'Jane Doe']);
+        Item::create(['type' => 'knife']);
+
+        // The selection must include the foreign key "user_id" for the
+        // eager load constraint to match the parent.
+        $users = User::withWhereHas('items:id,user_id,type', static fn ($query) => $query->where('type', 'knife'))->get();
+
+        $this->assertCount(1, $users);
+        $this->assertSame('John Doe', $users[0]->name);
+        $this->assertTrue($users[0]->relationLoaded('items'));
+        $this->assertSame(['knife'], $users[0]->items->pluck('type')->all());
+    }
+
+    public function testRestoreOrCreateRestoresTheTrashedDocument(): void
+    {
+        if (! method_exists(HasOneOrMany::class, 'restoreOrCreate')) {
+            $this->markTestSkipped('restoreOrCreate() on relations is added by Laravel 13.39');
+        }
+
+        $user = User::create(['name' => 'John Doe']);
+        $soft = $user->softs()->create(['title' => 'A Game of Thrones']);
+
+        $soft->delete();
+        $this->assertNotNull($soft->fresh()->deleted_at);
+        $this->assertNull($user->softs()->first());
+
+        $restored = $user->softs()->restoreOrCreate(['title' => 'A Game of Thrones']);
+
+        $this->assertInstanceOf(Soft::class, $restored);
+        $this->assertSame($soft->id, $restored->id);
+        $this->assertNull($restored->deleted_at);
+        $this->assertNull($restored->fresh()->deleted_at);
+        $this->assertCount(1, $user->softs()->get());
+    }
+
+    public function testForceCreateOnBelongsToMany(): void
+    {
+        if (! method_exists(BelongsToMany::class, 'forceCreate')) {
+            $this->markTestSkipped('forceCreate() on BelongsToMany is added by Laravel 13.39');
+        }
+
+        $user = User::create(['name' => 'John Doe']);
+
+        $client = $user->clients()->forceCreate(['name' => 'Pork Pies Ltd.']);
+        $this->assertInstanceOf(Client::class, $client);
+        $this->assertTrue($client->exists);
+
+        $quiet = $user->clients()->forceCreateQuietly(['name' => 'Buffet Bar Inc.']);
+        $this->assertInstanceOf(Client::class, $quiet);
+
+        $user = $user->fresh();
+        $this->assertContains($client->id, $user->client_ids);
+        $this->assertContains($quiet->id, $user->client_ids);
+        $this->assertSame(2, Client::count());
+    }
+
+    public function testRelationWithCastsAppliesToCreatedModel(): void
+    {
+        if (! method_exists(Relation::class, 'withCasts')) {
+            $this->markTestSkipped('withCasts() on relations is added by Laravel 13.43');
+        }
+
+        $user = User::create(['name' => 'John Doe']);
+        $this->getConnection('mongodb')->getCollection('items')->insertOne([
+            'type' => 'knife',
+            'user_id' => $user->id,
+            'count' => '3',
+        ]);
+
+        $item = $user->items()->withCasts(['count' => 'integer'])->first();
+
+        $this->assertInstanceOf(Item::class, $item);
+        $this->assertSame(3, $item->count);
+
+        $default = $user->items()->first();
+        $this->assertSame('3', $default->count);
     }
 }
