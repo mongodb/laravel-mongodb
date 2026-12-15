@@ -97,8 +97,8 @@ trait DocumentModel
     private ?array $encryptedFieldTypes = null;
 
     /**
-     * The cache generation when the field types were resolved. A rebuilt
-     * connection starts a new generation.
+     * The cache generation when the field types were resolved, null until then.
+     * A rebuilt connection starts a new generation.
      */
     private ?int $encryptedFieldTypesGeneration = null;
 
@@ -341,19 +341,14 @@ trait DocumentModel
             };
         }
 
-        // Automatic encryption rejects a value whose BSON type does not match
-        // the declared bsonType, so a form or JSON string is coerced here.
-        // A custom cast owns its value.
+        // Coerce the value to the BSON type declared for an encrypted field.
         if ($value !== null) {
-            $fieldTypes = $this->encryptedFieldTypes ?? $this->getEncryptedFieldTypes();
-
-            // A rebuilt connection can change the encryption configuration.
             if ($this->encryptedFieldTypesGeneration !== EncryptedFieldTypes::$generation) {
-                $fieldTypes = $this->getEncryptedFieldTypes();
+                $this->getEncryptedFieldTypes();
             }
 
-            if ($fieldTypes !== [] && ! $this->isClassCastable($key)) {
-                $value = EncryptedFieldTypes::coerceField($fieldTypes, $key, $value, $this->fromDateTime(...));
+            if ($this->encryptedFieldTypes && ! $this->isClassCastable($key)) {
+                $value = EncryptedFieldTypes::coerceField($this->encryptedFieldTypes, $key, $value, $this->fromDateTime(...));
             }
         }
 
@@ -466,23 +461,17 @@ trait DocumentModel
     /** @inheritdoc */
     public function getCasts()
     {
-        // Eloquent calls this method many times for the same model, up to 15
-        // times for one attribute write, so the field types are resolved once.
-        // A rebuilt connection can change the encryption configuration.
-        if (
-            $this->encryptedFieldTypes === null
-            || $this->encryptedFieldTypesGeneration !== EncryptedFieldTypes::$generation
-        ) {
+        // Eloquent calls this method many times for the same model.
+        if ($this->encryptedFieldTypesGeneration !== EncryptedFieldTypes::$generation) {
             $this->getEncryptedFieldTypes();
         }
 
-        // The value read back must have the type declared in the
-        // encryptedFieldsMap, which the derived cast provides. The derived
-        // casts are kept apart from the declared ones, so a model created from
-        // this one does not inherit them as declarations.
-        return $this->castsWithEncryptedFields ??= ($this->encryptedFieldTypes === []
-            ? $this->casts
-            : EncryptedFieldTypes::mergeCasts(static::class, $this->casts, $this->encryptedFieldTypes));
+        if (! $this->encryptedFieldTypes) {
+            return $this->casts;
+        }
+
+        // The derived casts stay out of $casts, so a new model does not inherit them.
+        return $this->castsWithEncryptedFields ??= EncryptedFieldTypes::mergeCasts(static::class, $this->casts, $this->encryptedFieldTypes);
     }
 
     /**
@@ -497,10 +486,7 @@ trait DocumentModel
      */
     public function getEncryptedFieldTypes(): array
     {
-        if (
-            $this->encryptedFieldTypes === null
-            || $this->encryptedFieldTypesGeneration !== EncryptedFieldTypes::$generation
-        ) {
+        if ($this->encryptedFieldTypesGeneration !== EncryptedFieldTypes::$generation) {
             $this->encryptedFieldTypes = EncryptedFieldTypes::fieldTypesFor($this, $this->getTable());
             $this->encryptedFieldTypesGeneration = EncryptedFieldTypes::$generation;
             $this->castsWithEncryptedFields = null;
@@ -512,8 +498,7 @@ trait DocumentModel
     #[Override]
     public function setConnection($name)
     {
-        // The field types depend on the connection. Setting the same
-        // connection again, as hydration does, must not discard them.
+        // Hydration sets the same connection again.
         if ($name !== $this->connection) {
             $this->encryptedFieldTypes = null;
             $this->encryptedFieldTypesGeneration = null;
@@ -526,7 +511,6 @@ trait DocumentModel
     #[Override]
     public function setTable($table)
     {
-        // The field types depend on the collection.
         if ($table !== $this->table) {
             $this->encryptedFieldTypes = null;
             $this->encryptedFieldTypesGeneration = null;
@@ -539,7 +523,6 @@ trait DocumentModel
     #[Override]
     public function mergeCasts($casts)
     {
-        // The derived casts are merged again from the new declared casts.
         $this->castsWithEncryptedFields = null;
 
         return parent::mergeCasts($casts);
