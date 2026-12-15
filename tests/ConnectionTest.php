@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace MongoDB\Laravel\Tests;
 
 use Generator;
+use Illuminate\Contracts\Database\LostConnectionDetector as LostConnectionDetectorContract;
 use Illuminate\Database\Events\QueryExecuted;
-use Illuminate\Database\LostConnectionDetector;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
@@ -28,7 +28,6 @@ use ReflectionProperty;
 use RuntimeException;
 
 use function env;
-use function method_exists;
 use function spl_object_hash;
 
 class ConnectionTest extends TestCase
@@ -579,35 +578,29 @@ class ConnectionTest extends TestCase
 
     public function testLostConnectionDetectorRecognizesMongoDBConnectionExceptions(): void
     {
-        if (! method_exists(LostConnectionDetector::class, 'detectUsing')) {
-            $this->markTestSkipped('detectUsing() is added by Laravel 13.41');
-        }
+        // The service provider decorates the detector contract in register().
+        $detector = $this->app->make(LostConnectionDetectorContract::class);
 
-        // The service provider registers the MongoDB callback in boot().
-        $detector = new LostConnectionDetector();
-
+        // A closed port raises a connection timeout after 200 ms.
+        $manager = new Manager('mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200');
         try {
-            // A closed port raises a connection timeout after 200 ms.
-            $manager = new Manager('mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200');
-            try {
-                $manager->executeCommand('admin', new Command(['ping' => 1]));
-                $this->fail('The connection to a closed port must fail.');
-            } catch (ConnectionTimeoutException $e) {
-                $this->assertTrue($detector->causedByLostConnection($e));
-            }
-
-            // Write operations report the connection error as the previous
-            // exception of a BulkWriteException.
-            $write = new BulkWriteException('bulk write failed', 0, new ConnectionTimeoutException('No suitable servers found'));
-            $this->assertTrue($detector->causedByLostConnection($write));
-
-            // Authentication failures are not lost connections.
-            $this->assertFalse($detector->causedByLostConnection(new AuthenticationException('Denied')));
-
-            // The default message matching still applies to other exceptions.
-            $this->assertTrue($detector->causedByLostConnection(new RuntimeException('SQLSTATE[HY000] [2002] Connection refused')));
-        } finally {
-            LostConnectionDetector::detectUsing(null);
+            $manager->executeCommand('admin', new Command(['ping' => 1]));
+            $this->fail('The connection to a closed port must fail.');
+        } catch (ConnectionTimeoutException $e) {
+            $this->assertTrue($detector->causedByLostConnection($e));
         }
+
+        // Write operations report the connection error as the previous
+        // exception of a BulkWriteException.
+        $write = new BulkWriteException('bulk write failed', 0, new ConnectionTimeoutException('No suitable servers found'));
+        $this->assertTrue($detector->causedByLostConnection($write));
+
+        // Authentication failures are not lost connections.
+        $this->assertFalse($detector->causedByLostConnection(new AuthenticationException('Denied')));
+
+        // Other exceptions are delegated to the inner detector, so the
+        // default message matching still applies.
+        $this->assertTrue($detector->causedByLostConnection(new RuntimeException('SQLSTATE[HY000] [2002] Connection refused')));
+        $this->assertFalse($detector->causedByLostConnection(new RuntimeException('Syntax error')));
     }
 }

@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\Repository;
 use Illuminate\Container\Container;
+use Illuminate\Contracts\Database\LostConnectionDetector as LostConnectionDetectorContract;
 use Illuminate\Database\LostConnectionDetector;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Filesystem\FilesystemManager;
@@ -20,9 +21,6 @@ use Laravel\Scout\EngineManager;
 use League\Flysystem\Filesystem;
 use League\Flysystem\GridFS\GridFSAdapter;
 use League\Flysystem\ReadOnly\ReadOnlyFilesystemAdapter;
-use MongoDB\Driver\Exception\AuthenticationException;
-use MongoDB\Driver\Exception\ConnectionException as DriverConnectionException;
-use MongoDB\Driver\Exception\ServerException;
 use MongoDB\GridFS\Bucket;
 use MongoDB\Laravel\Cache\MongoStore;
 use MongoDB\Laravel\Eloquent\Model;
@@ -33,7 +31,6 @@ use MongoDB\Laravel\Tools\DatabaseInfo;
 use MongoDB\Laravel\Tools\DatabaseQuery;
 use Override;
 use RuntimeException;
-use Throwable;
 
 use function array_merge;
 use function assert;
@@ -42,7 +39,6 @@ use function config;
 use function get_debug_type;
 use function is_array;
 use function is_string;
-use function method_exists;
 use function sprintf;
 
 class MongoDBServiceProvider extends ServiceProvider
@@ -55,8 +51,6 @@ class MongoDBServiceProvider extends ServiceProvider
         Model::setConnectionResolver($this->app['db']);
 
         Model::setEventDispatcher($this->app['events']);
-
-        $this->registerLostConnectionDetector();
 
         // Only expose the Queryable Encryption CLI when a MongoDB connection is
         // configured with automatic encryption; otherwise the setup contract
@@ -72,43 +66,15 @@ class MongoDBServiceProvider extends ServiceProvider
     }
 
     /**
-     * Report MongoDB driver connection errors as lost connections, so consumers
-     * of the detector contract, like the queue worker, stop cleanly instead of
-     * crashing.
-     *
-     * The detector stores one global callback. The default message matching
-     * still applies to the exceptions this callback does not claim.
-     */
-    private function registerLostConnectionDetector(): void
-    {
-        if (! method_exists(LostConnectionDetector::class, 'detectUsing')) {
-            return;
-        }
-
-        LostConnectionDetector::detectUsing(static function (Throwable $e): bool {
-            if ($e instanceof DriverConnectionException && ! $e instanceof AuthenticationException) {
-                return true;
-            }
-
-            // Write operations report a connection failure as a ServerException
-            // (for example BulkWriteException), with the connection error as
-            // the previous exception.
-            if ($e instanceof ServerException) {
-                $previous = $e->getPrevious();
-
-                return $previous instanceof DriverConnectionException && ! $previous instanceof AuthenticationException;
-            }
-
-            return false;
-        });
-    }
-
-    /**
      * Register the service provider.
      */
     #[Override]
     public function register()
     {
+        $this->app->extend(LostConnectionDetectorContract::class, static function (LostConnectionDetector $detector) {
+            return new MongoDbLostConnectionDetector($detector);
+        });
+
         // Add database driver.
         $this->app->resolving('db', function ($db) {
             $db->extend('mongodb', function ($config, $name) {
