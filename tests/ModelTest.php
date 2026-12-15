@@ -1521,6 +1521,21 @@ class ModelTest extends TestCase
         }
     }
 
+    public function testCastsWrittenIntoAModelWithoutEncryptedFieldsAreAlwaysRead(): void
+    {
+        $model = new class extends Book {
+            public function writeCast(string $key, string $cast): void
+            {
+                $this->casts[$key] = $cast;
+            }
+        };
+
+        $model->getCasts();
+        $model->writeCast('rating', 'integer');
+
+        $this->assertSame('integer', $model->getCasts()['rating'] ?? null);
+    }
+
     /** @param class-string<Model> $modelClass */
     private static function registerModelEvents(string $modelClass, array &$events): void
     {
