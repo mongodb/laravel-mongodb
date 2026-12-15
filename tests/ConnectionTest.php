@@ -6,6 +6,7 @@ namespace MongoDB\Laravel\Tests;
 
 use Generator;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\LostConnectionDetector;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
@@ -13,16 +14,21 @@ use MongoDB\BSON\ObjectId;
 use MongoDB\Client;
 use MongoDB\Collection;
 use MongoDB\Database;
+use MongoDB\Driver\Command;
+use MongoDB\Driver\Exception\AuthenticationException;
 use MongoDB\Driver\Exception\BulkWriteException;
 use MongoDB\Driver\Exception\ConnectionTimeoutException;
+use MongoDB\Driver\Manager;
 use MongoDB\Laravel\CommandSubscriber;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Query\Builder;
 use MongoDB\Laravel\Schema\Builder as SchemaBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionProperty;
+use RuntimeException;
 
 use function env;
+use function method_exists;
 use function spl_object_hash;
 
 class ConnectionTest extends TestCase
@@ -569,5 +575,34 @@ class ConnectionTest extends TestCase
 
         $this->assertIsInt($threads);
         $this->assertGreaterThanOrEqual(1, $threads);
+    }
+
+    public function testLostConnectionDetectorRecognizesMongoDBConnectionExceptions(): void
+    {
+        if (! method_exists(LostConnectionDetector::class, 'detectUsing')) {
+            $this->markTestSkipped('detectUsing() is added by Laravel 13.41');
+        }
+
+        // The service provider registers the MongoDB callback in boot().
+        $detector = new LostConnectionDetector();
+
+        try {
+            // A closed port raises a connection timeout after 200 ms.
+            $manager = new Manager('mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=200');
+            try {
+                $manager->executeCommand('admin', new Command(['ping' => 1]));
+                $this->fail('The connection to a closed port must fail.');
+            } catch (ConnectionTimeoutException $e) {
+                $this->assertTrue($detector->causedByLostConnection($e));
+            }
+
+            // Authentication failures are not lost connections.
+            $this->assertFalse($detector->causedByLostConnection(new AuthenticationException('Denied')));
+
+            // The default message matching still applies to other exceptions.
+            $this->assertTrue($detector->causedByLostConnection(new RuntimeException('SQLSTATE[HY000] [2002] Connection refused')));
+        } finally {
+            LostConnectionDetector::detectUsing(null);
+        }
     }
 }
