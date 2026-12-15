@@ -20,6 +20,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Exceptions\MathException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Str;
+use LogicException;
 use MongoDB\BSON\Binary;
 use MongoDB\BSON\Decimal128;
 use MongoDB\BSON\ObjectID;
@@ -144,7 +145,16 @@ trait DocumentModel
 
         parent::initializeModelAttributes();
 
-        $keyType = static::resolveClassAttribute(Table::class)?->keyType;
+        $table = static::resolveClassAttribute(Table::class);
+
+        if ($table?->key === false) {
+            throw new LogicException(sprintf(
+                '%s disables the primary key with #[Table(key: false)], but MongoDB always has an _id. Name the primary key with #[Table(key: \'...\')] instead.',
+                static::class,
+            ));
+        }
+
+        $keyType = $table?->keyType;
 
         if ($keyType === null) {
             return;

@@ -6,6 +6,7 @@ namespace MongoDB\Laravel\Tests\Eloquent;
 
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 use MongoDB\Laravel\Connection as MongoDBConnection;
 use MongoDB\Laravel\Tests\Models\AttributedAuthor;
 use MongoDB\Laravel\Tests\Models\AttributedDeclaredKeyTypeDocument;
@@ -13,6 +14,7 @@ use MongoDB\Laravel\Tests\Models\AttributedDocument;
 use MongoDB\Laravel\Tests\Models\AttributedDocumentFactory;
 use MongoDB\Laravel\Tests\Models\AttributedGuardedDocument;
 use MongoDB\Laravel\Tests\Models\AttributedIntegerKeyDocument;
+use MongoDB\Laravel\Tests\Models\AttributedNoKeyDocument;
 use MongoDB\Laravel\Tests\Models\AttributedTraitDocument;
 use MongoDB\Laravel\Tests\Models\AttributedUnguardedDocument;
 use MongoDB\Laravel\Tests\Models\AttributedVisibleDocument;
@@ -187,6 +189,14 @@ final class ModelAttributesTest extends TestCase
         $check = AttributedIntegerKeyDocument::find(12345);
         $this->assertInstanceOf(AttributedIntegerKeyDocument::class, $check);
         $this->assertSame('int', get_debug_type($check->getKey()));
+    }
+
+    public function testTableAttributeKeyFalseIsRejected(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('MongoDB always has an _id');
+
+        new AttributedNoKeyDocument();
     }
 
     public function testConnectionAttributeResolvesTheConnection(): void
