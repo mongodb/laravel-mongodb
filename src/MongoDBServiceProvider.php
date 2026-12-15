@@ -22,6 +22,7 @@ use League\Flysystem\GridFS\GridFSAdapter;
 use League\Flysystem\ReadOnly\ReadOnlyFilesystemAdapter;
 use MongoDB\Driver\Exception\AuthenticationException;
 use MongoDB\Driver\Exception\ConnectionException as DriverConnectionException;
+use MongoDB\Driver\Exception\ServerException;
 use MongoDB\GridFS\Bucket;
 use MongoDB\Laravel\Cache\MongoStore;
 use MongoDB\Laravel\Eloquent\Model;
@@ -72,7 +73,8 @@ class MongoDBServiceProvider extends ServiceProvider
 
     /**
      * Report MongoDB driver connection errors as lost connections, so consumers
-     * of the detector contract, like the queue worker, retry instead of failing.
+     * of the detector contract, like the queue worker, stop cleanly instead of
+     * crashing.
      *
      * The detector stores one global callback. The default message matching
      * still applies to the exceptions this callback does not claim.
@@ -84,7 +86,20 @@ class MongoDBServiceProvider extends ServiceProvider
         }
 
         LostConnectionDetector::detectUsing(static function (Throwable $e): bool {
-            return $e instanceof DriverConnectionException && ! $e instanceof AuthenticationException;
+            if ($e instanceof DriverConnectionException && ! $e instanceof AuthenticationException) {
+                return true;
+            }
+
+            // Write operations report a connection failure as a ServerException
+            // (for example BulkWriteException), with the connection error as
+            // the previous exception.
+            if ($e instanceof ServerException) {
+                $previous = $e->getPrevious();
+
+                return $previous instanceof DriverConnectionException && ! $previous instanceof AuthenticationException;
+            }
+
+            return false;
         });
     }
 

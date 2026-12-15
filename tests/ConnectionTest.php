@@ -596,6 +596,11 @@ class ConnectionTest extends TestCase
                 $this->assertTrue($detector->causedByLostConnection($e));
             }
 
+            // Write operations report the connection error as the previous
+            // exception of a BulkWriteException.
+            $write = new BulkWriteException('bulk write failed', 0, new ConnectionTimeoutException('No suitable servers found'));
+            $this->assertTrue($detector->causedByLostConnection($write));
+
             // Authentication failures are not lost connections.
             $this->assertFalse($detector->causedByLostConnection(new AuthenticationException('Denied')));
 
