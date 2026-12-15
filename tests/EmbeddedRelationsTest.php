@@ -1712,17 +1712,92 @@ class EmbeddedRelationsTest extends TestCase
         $this->assertIsArray($serialized['mentor']);
     }
 
-    public function testNestedEagerLoadIsNotAppliedToEmbeddedModels(): void
+    public function testNestedEagerLoadIsAppliedToEmbeddedModels(): void
     {
+        // with('addresses.addresses') must eager load the nested embedded relation on the
+        // hydrated child models, not leave it to lazy loading.
         $user    = User::create(['name' => 'John Doe']);
         $country = $user->addresses()->create(['country' => 'France']);
         $country->addresses()->create(['city' => 'Paris']);
+        $country->addresses()->create(['city' => 'Lyon']);
 
         $loaded = User::with('addresses.addresses')->find($user->id);
         $child  = $loaded->addresses->first();
 
-        $this->assertFalse($child->relationLoaded('addresses'));
-        $this->assertSame('Paris', $child->addresses->first()->city);
+        $this->assertTrue($child->relationLoaded('addresses'));
+        $this->assertSame(['Paris', 'Lyon'], $child->addresses->pluck('city')->all());
+    }
+
+    public function testNestedEagerLoadOnEmbedsOne(): void
+    {
+        // with('father.father') must eager load the nested embedsOne relation.
+        $user        = User::create(['name' => 'John Doe']);
+        $father      = $user->father()->create(['name' => 'Mark Doe']);
+        $grandfather = $father->father()->create(['name' => 'Steve Doe']);
+
+        $loaded = User::with('father.father')->find($user->id);
+
+        $this->assertTrue($loaded->father->relationLoaded('father'));
+        $this->assertSame('Steve Doe', $loaded->father->father->name);
+    }
+
+    public function testNestedEagerLoadKeepsChildrenWithoutAnId(): void
+    {
+        // Embedded documents written raw may carry no _id. Eloquent's merge() builds a
+        // dictionary keyed by the model key and would drop them from the batched load.
+        DB::connection('mongodb')->getCollection('users')->insertOne([
+            '_id'       => new ObjectId(),
+            'name'      => 'John Doe',
+            'addresses' => [
+                ['country' => 'France', 'addresses' => [['city' => 'Paris']]],
+                ['country' => 'Spain', 'addresses' => [['city' => 'Madrid']]],
+            ],
+        ]);
+
+        $loaded = User::with('addresses.addresses')->first();
+
+        $this->assertSame([true, true], $loaded->addresses->map->relationLoaded('addresses')->all());
+        $this->assertSame('Paris', $loaded->addresses->first()->addresses->first()->city);
+    }
+
+    public function testNestedEagerLoadKeepsChildrenSharingAnIdAcrossParents(): void
+    {
+        // Two parents may hold the same embedded child _id. Eloquent's merge() would keep
+        // only one of them in the batched load.
+        $countryId = new ObjectId();
+        foreach (['u1', 'u2'] as $name) {
+            DB::connection('mongodb')->getCollection('users')->insertOne([
+                'name'      => $name,
+                'addresses' => [
+                    ['_id' => $countryId, 'country' => 'France', 'addresses' => [['city' => $name . '-Paris']]],
+                ],
+            ]);
+        }
+
+        $loaded = User::with('addresses.addresses')->orderBy('name')->get();
+
+        $this->assertSame([true, true], $loaded->map(fn ($user) => $user->addresses->first()->relationLoaded('addresses'))->all());
+        $this->assertSame(['u1-Paris', 'u2-Paris'], $loaded->map(fn ($user) => $user->addresses->first()->addresses->first()->city)->all());
+    }
+
+    public function testNestedEagerLoadWithAConstraintOnTheParentRelation(): void
+    {
+        // The constrained parent relation is loaded through the narrowed documents path,
+        // which does not go through match(). The nested load must still be applied.
+        $user    = User::create(['name' => 'John Doe']);
+        $country = $user->addresses()->create(['country' => 'France']);
+        $country->addresses()->create(['city' => 'Paris']);
+        $user->addresses()->create(['country' => 'Spain']);
+
+        $loaded = User::with([
+            'addresses' => fn ($query) => $query->where('country', 'France'),
+            'addresses.addresses',
+        ])->find($user->id);
+
+        $this->assertCount(1, $loaded->addresses);
+        $this->assertSame('France', $loaded->addresses->first()->country);
+        $this->assertTrue($loaded->addresses->first()->relationLoaded('addresses'));
+        $this->assertSame(['Paris'], $loaded->addresses->first()->addresses->pluck('city')->all());
     }
 
     public function testExplicitNestedEagerLoadOnTheRelation(): void
