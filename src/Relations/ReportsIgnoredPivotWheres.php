@@ -69,7 +69,7 @@ trait ReportsIgnoredPivotWheres
     private function reportIgnoredPivotWhere(string $method): void
     {
         trigger_error(sprintf(
-            'Since mongodb/laravel-mongodb:5.13, calling %s() on the [%s] relation is deprecated, and will throw in 6.0. A MongoDB relation keeps only the related ids, so the condition on a pivot column matches no document. %s',
+            'Since mongodb/laravel-mongodb:5.13, calling %s() on the [%s] relation is deprecated, and will throw in 6.0. A MongoDB relation keeps only the related ids, so this condition cannot filter pivot data and may return unexpected results. %s',
             $method,
             $this->getRelationName(),
             IgnoredPivotAttributes::adviceFor($this),
