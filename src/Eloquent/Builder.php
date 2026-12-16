@@ -19,6 +19,7 @@ use MongoDB\Builder\Type\QueryInterface;
 use MongoDB\Builder\Type\SearchOperatorInterface;
 use MongoDB\Driver\CursorInterface;
 use MongoDB\Laravel\Connection;
+use MongoDB\Laravel\Eloquent\Casts\AsBinaryUuid;
 use MongoDB\Laravel\Eloquent\Casts\ConvertsQueryValues;
 use MongoDB\Laravel\Helpers\FiltersEagerLoadedEmbeddedRelations;
 use MongoDB\Laravel\Helpers\QueriesRelationshipAggregates;
@@ -114,15 +115,30 @@ class Builder extends EloquentBuilder
         $keyCasts = [];
 
         foreach ($model->getCasts() as $key => $castType) {
-            // Strip the cast parameters, e.g. "datetime:Y-m-d"
             $castClass = explode(':', $castType, 2)[0];
 
-            if (is_a($castClass, ConvertsQueryValues::class, true)) {
-                $keyCasts[$key] = $castClass::convertQueryValue(...);
+            $converter = self::queryValueConverter($key, $castClass);
+
+            if ($converter !== null) {
+                $keyCasts[$key] = $converter;
             }
         }
 
         return $keyCasts;
+    }
+
+    /** @return (callable(mixed): mixed)|null */
+    private static function queryValueConverter(string $key, string $castClass): callable|null
+    {
+        if (in_array($key, ['id', '_id'], true) && is_a($castClass, AsBinaryUuid::class, true)) {
+            return $castClass::convertDeclaredKey(...);
+        }
+
+        if (is_a($castClass, ConvertsQueryValues::class, true)) {
+            return $castClass::convertQueryValue(...);
+        }
+
+        return null;
     }
 
     /**

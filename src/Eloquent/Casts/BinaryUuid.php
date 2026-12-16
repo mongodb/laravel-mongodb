@@ -11,6 +11,7 @@ use MongoDB\Laravel\Eloquent\Model;
 use function bin2hex;
 use function hex2bin;
 use function is_string;
+use function preg_match;
 use function sprintf;
 use function str_replace;
 use function strlen;
@@ -60,6 +61,24 @@ class BinaryUuid implements CastsAttributes
 
         if (is_string($value) && strlen($value) === 16) {
             return new Binary($value, Binary::TYPE_UUID);
+        }
+
+        return new Binary(hex2bin(str_replace('-', '', $value)), Binary::TYPE_UUID);
+    }
+
+    public static function convertDeclaredKey(mixed $value): mixed
+    {
+        if (is_string($value) && strlen($value) === 16) {
+            return new Binary($value, Binary::TYPE_UUID);
+        }
+
+        return static::fromHexadecimal($value) ?? $value;
+    }
+
+    protected static function fromHexadecimal(mixed $value): Binary|null
+    {
+        if (! is_string($value) || ! preg_match('/^[0-9a-f]{8}(-?)[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{12}$/iD', $value)) {
+            return null;
         }
 
         return new Binary(hex2bin(str_replace('-', '', $value)), Binary::TYPE_UUID);
