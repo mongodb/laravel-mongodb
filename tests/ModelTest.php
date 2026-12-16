@@ -8,7 +8,6 @@ use Carbon\Carbon;
 use DateTime;
 use Generator;
 use Illuminate\Database\ConnectionResolverInterface;
-use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -50,7 +49,6 @@ use function array_merge;
 use function date_default_timezone_set;
 use function get_debug_type;
 use function hex2bin;
-use function method_exists;
 use function sleep;
 use function sort;
 use function strlen;
@@ -1300,8 +1298,8 @@ class ModelTest extends TestCase
 
     public function testIncrementOrCreateKeepsExtraAttributes(): void
     {
-        if (! method_exists(EloquentBuilder::class, 'incrementOrCreate')) {
-            $this->markTestSkipped('incrementOrCreate() is added by Laravel 13.35');
+        if (version_compare(Application::VERSION, '13.35.0', '<')) {
+            $this->markTestSkipped('incrementOrCreate() applies the extra attributes on creation from Laravel 13.35');
         }
 
         $name = 'Jane Counter';
