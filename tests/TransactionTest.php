@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel\Tests;
 
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Support\Facades\DB;
 use MongoDB\BSON\ObjectId;
 use MongoDB\Driver\Exception\BulkWriteException;
@@ -14,6 +15,7 @@ use MongoDB\Laravel\Tests\Models\User;
 use RuntimeException;
 
 use function assert;
+use function method_exists;
 
 class TransactionTest extends TestCase
 {
@@ -33,6 +35,26 @@ class TransactionTest extends TestCase
         User::truncate();
 
         parent::tearDown();
+    }
+
+    public function testWhenTransactionRunsLongerThan(): void
+    {
+        if (! method_exists(Connection::class, 'whenTransactionRunsLongerThan')) {
+            $this->markTestSkipped('whenTransactionRunsLongerThan() is added by Laravel 13.44');
+        }
+
+        $connection = $this->getConnection('mongodb');
+        $events = [];
+        $connection->whenTransactionRunsLongerThan(0, function ($connection, $event, $duration) use (&$events) {
+            $events[] = $event::class;
+            $this->assertGreaterThan(0.0, $duration);
+        });
+
+        $connection->beginTransaction();
+        User::create(['name' => 'John Doe']);
+        $connection->commit();
+
+        $this->assertSame([TransactionCommitted::class], $events);
     }
 
     public function testCreateWithCommit(): void
