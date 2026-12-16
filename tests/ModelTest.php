@@ -1347,7 +1347,10 @@ class ModelTest extends TestCase
 
     public function testMassAssignmentNormalizesGuardedMutator(): void
     {
-        if (version_compare(Application::VERSION, '12.76.0', '<')) {
+        if (
+            version_compare(Application::VERSION, '12.76.0', '<')
+            || (version_compare(Application::VERSION, '13.0.0', '>=') && version_compare(Application::VERSION, '13.35.0', '<'))
+        ) {
             $this->markTestSkipped('Mass assignment guards are normalized by Laravel 12.76 and 13.35');
         }
 
