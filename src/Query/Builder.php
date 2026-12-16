@@ -148,6 +148,9 @@ class Builder extends BaseBuilder
      */
     private array $keyCasts = [];
 
+    /** @internal Marks a where clause whose value a registered key cast already decided. */
+    public const KEY_CAST_HANDLED = 'keyCastHandled';
+
     /** Operators whose value is a string pattern, never converted by key casts. */
     private const KEY_CAST_PATTERN_OPERATORS = ['like', 'not like', 'regex', 'not regex'];
 
@@ -1537,9 +1540,14 @@ class Builder extends BaseBuilder
      */
     public function convertKeyCastValues(array $where): array
     {
-        $convert = $this->keyCastConverter($where);
+        if (! isset($where['column']) || $this->registeredKeyCast((string) $where['column']) === null) {
+            return $where;
+        }
 
-        return $convert === null ? $where : self::withConvertedValues($where, $convert);
+        $convert = $this->keyCastConverter($where);
+        $where   = $convert === null ? $where : self::withConvertedValues($where, $convert);
+
+        return [...$where, self::KEY_CAST_HANDLED => true];
     }
 
     /** @param array<string, mixed> $where */
@@ -1850,7 +1858,7 @@ class Builder extends BaseBuilder
 
                 $isIdColumn = $where['column'] === '_id' || str_ends_with($where['column'], '._id');
 
-                if ($convert === null && $isIdColumn && $this->registeredKeyCast($where['column']) === null) {
+                if ($convert === null && $isIdColumn && ! isset($where[self::KEY_CAST_HANDLED]) && $this->registeredKeyCast($where['column']) === null) {
                     $convert = $where['column'] === '_id' ? $this->convertKey(...) : $this->castKey(...);
                 }
 

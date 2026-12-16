@@ -7,10 +7,8 @@ namespace MongoDB\Laravel\Eloquent\Casts;
 use Illuminate\Contracts\Database\Eloquent\Castable;
 use MongoDB\BSON\Binary;
 
-use function hex2bin;
 use function is_string;
 use function preg_match;
-use function str_replace;
 use function strlen;
 
 /**
@@ -39,18 +37,10 @@ class AsBinaryUuid extends BinaryUuid implements Castable, ConvertsQueryValues
      */
     public static function convertQueryValue(mixed $value): mixed
     {
-        if (! is_string($value)) {
-            return $value;
-        }
-
-        if (strlen($value) === 16 && preg_match('~[^\x20-\x7E\t\r\n]~', $value) > 0) {
+        if (is_string($value) && strlen($value) === 16 && preg_match('~[^\x20-\x7E\t\r\n]~', $value) > 0) {
             return new Binary($value, Binary::TYPE_UUID);
         }
 
-        if (preg_match('/^[0-9a-f]{8}(-?)[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{12}$/iD', $value)) {
-            return new Binary(hex2bin(str_replace('-', '', $value)), Binary::TYPE_UUID);
-        }
-
-        return $value;
+        return static::fromHexadecimal($value) ?? $value;
     }
 }

@@ -343,7 +343,7 @@ trait QueriesRelationships
         return static function (array $where) use ($query, $convertsId): array {
             $where = $query->convertKeyCastValues($where);
 
-            return $convertsId && $where['column'] === 'id' ? self::withConvertedKey($where) : $where;
+            return $convertsId && ! isset($where[QueryBuilder::KEY_CAST_HANDLED]) && $where['column'] === 'id' ? self::withConvertedKey($where) : $where;
         };
     }
 
