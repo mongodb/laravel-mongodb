@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use InvalidArgumentException;
+use LogicException;
 use Mockery;
 use MongoDB\BSON\ObjectId;
 use MongoDB\Driver\Monitoring\CommandFailedEvent;
@@ -35,6 +36,7 @@ use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 
+use function array_key_last;
 use function collect;
 use function restore_error_handler;
 use function set_error_handler;
@@ -441,6 +443,60 @@ class RelationsTest extends TestCase
         $this->assertSame([], $deprecations);
     }
 
+    #[DataProvider('providePivotWheres')]
+    public function testBelongsToManyDeprecatesPivotWheres(string $method, Closure $where): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+
+        $deprecations = $this->collectDeprecations(fn () => $where($user->clients()));
+
+        $this->assertCount(1, $deprecations);
+        $this->assertStringContainsString($method . '()', $deprecations[0]);
+        $this->assertStringContainsString('embedsMany', $deprecations[0]);
+    }
+
+    #[DataProvider('providePivotWheres')]
+    public function testMorphToManyDeprecatesPivotWheres(string $method, Closure $where): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+
+        $deprecations = $this->collectDeprecations(fn () => $where($user->labels()));
+
+        $this->assertCount(1, $deprecations);
+        $this->assertStringContainsString($method . '()', $deprecations[0]);
+    }
+
+    public function testBelongsToManyKeepsTheValueOfATwoArgumentsWherePivot(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+        $relation = $user->clients();
+
+        $this->collectDeprecations(fn () => $relation->wherePivot('active', true));
+
+        $where = $relation->getQuery()->getQuery()->wheres[array_key_last($relation->getQuery()->getQuery()->wheres)];
+        $this->assertSame('=', $where['operator']);
+        $this->assertTrue($where['value']);
+    }
+
+    public function testBelongsToManyRejectsAWherePivotClosure(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('it has no pivot columns');
+
+        $user->clients()->wherePivot(static fn ($query) => $query->where('active', true));
+    }
+
+    public function testBelongsToManyDoesNotReportAWhereOnTheRelatedModel(): void
+    {
+        $user = User::create(['name' => 'John Doe']);
+
+        $deprecations = $this->collectDeprecations(fn () => $user->clients()->where('active', true)->get());
+
+        $this->assertSame([], $deprecations);
+    }
+
     #[DataProvider('provideMorphToManyWritesWithPivotAttributes')]
     public function testMorphToManyDeprecatesPivotAttributes(Closure $write): void
     {
@@ -516,6 +572,14 @@ class RelationsTest extends TestCase
         yield 'sync' => [fn (BelongsToMany $relation, Client $client) => $relation->sync([$client->id => ['price' => 200]])];
         yield 'syncWithPivotValues' => [fn (BelongsToMany $relation, Client $client) => $relation->syncWithPivotValues([$client->id], ['price' => 200])];
         yield 'updateExistingPivot' => [fn (BelongsToMany $relation, Client $client) => $relation->updateExistingPivot($client->id, ['price' => 200])];
+    }
+
+    public static function providePivotWheres(): iterable
+    {
+        yield 'wherePivot' => ['wherePivot', fn ($relation) => $relation->wherePivot('active', true)];
+        yield 'wherePivotIn' => ['wherePivotIn', fn ($relation) => $relation->wherePivotIn('active', [true])];
+        yield 'wherePivotBetween' => ['wherePivotBetween', fn ($relation) => $relation->wherePivotBetween('price', [1, 2])];
+        yield 'wherePivotNull' => ['wherePivotNull', fn ($relation) => $relation->wherePivotNull('price')];
     }
 
     /** @return list<string> */

@@ -34,13 +34,13 @@ final class IgnoredPivotAttributes
             'Since mongodb/laravel-mongodb:5.13, passing pivot attributes [%s] to the [%s] relation is deprecated, and will throw in 6.0. They were never stored: a MongoDB relation keeps only the related ids. %s',
             implode(', ', array_keys($this->attributes)),
             $this->relation->getRelationName(),
-            $this->advice(),
+            self::adviceFor($this->relation),
         ), E_USER_DEPRECATED);
     }
 
-    private function advice(): string
+    public static function adviceFor(BelongsToMany $relation): string
     {
-        if (Model::isDocumentModel($this->relation->getParent())) {
+        if (Model::isDocumentModel($relation->getParent())) {
             return 'The recommended way to model them is embedded in the documents of the side you read most, in an embedsMany relation that holds the related id and the attributes, or in a model of its own that references both sides. See https://www.mongodb.com/docs/manual/tutorial/model-embedded-many-to-many-relationships-between-documents/';
         }
 
