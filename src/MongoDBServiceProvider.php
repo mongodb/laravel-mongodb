@@ -9,7 +9,6 @@ use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Database\LostConnectionDetector as LostConnectionDetectorContract;
-use Illuminate\Database\LostConnectionDetector;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Filesystem\FilesystemManager;
 use Illuminate\Foundation\Application;
@@ -71,7 +70,7 @@ class MongoDBServiceProvider extends ServiceProvider
     #[Override]
     public function register()
     {
-        $this->app->extend(LostConnectionDetectorContract::class, static function (LostConnectionDetector $detector) {
+        $this->app->extend(LostConnectionDetectorContract::class, static function (LostConnectionDetectorContract $detector) {
             return new MongoDbLostConnectionDetector($detector);
         });
 

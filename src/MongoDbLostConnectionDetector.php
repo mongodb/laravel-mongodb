@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace MongoDB\Laravel;
 
 use Illuminate\Contracts\Database\LostConnectionDetector as LostConnectionDetectorContract;
-use Illuminate\Database\LostConnectionDetector;
 use MongoDB\Driver\Exception\AuthenticationException;
 use MongoDB\Driver\Exception\ConnectionException;
 use MongoDB\Driver\Exception\ServerException;
@@ -18,7 +17,7 @@ use Throwable;
  */
 final class MongoDbLostConnectionDetector implements LostConnectionDetectorContract
 {
-    public function __construct(private readonly LostConnectionDetector $detector)
+    public function __construct(private readonly LostConnectionDetectorContract $detector)
     {
     }
 
@@ -34,7 +33,9 @@ final class MongoDbLostConnectionDetector implements LostConnectionDetectorContr
         if ($e instanceof ServerException) {
             $previous = $e->getPrevious();
 
-            return $previous instanceof ConnectionException && ! $previous instanceof AuthenticationException;
+            if ($previous instanceof ConnectionException && ! $previous instanceof AuthenticationException) {
+                return true;
+            }
         }
 
         return $this->detector->causedByLostConnection($e);
