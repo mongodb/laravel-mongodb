@@ -34,8 +34,22 @@ Do **not** use `Movie::raw(fn ($c) => $c->distinct('field'))` via Eloquent if yo
 
 ## Upserts
 
+Use stored field names for `upsert()` in both the query builder and Eloquent. `id` selects a
+literal `id` field; use `_id` to match the MongoDB primary key. Every row must provide all selector fields.
+A literal `id` selector can match a BSON document, including a DBRef.
+For an `_id` selector, a row may supply the model's `id` value if `_id` is absent. Supply `_id` explicitly
+to preserve its BSON type, such as a string of 24 hexadecimal characters. Also supply `_id` explicitly
+for models that generate `_id` values (for example, an `_id` primary key with `HasUuids`), because
+Laravel can populate `_id` before the query builder sees the `id` alias.
+Supply dotted selectors as dotted row keys. When matching a whole embedded document, use its stored
+BSON field names and order (for example, read it through the raw collection).
 Use dots for nested paths in row keys, selectors, and listed update columns; `->` in those names is literal.
 Keyed update assignments also accept `->` for nested paths.
+
+Use `MongoDB\BSON\UTCDateTime` for BSON date selectors in either form. For compatibility, list-only
+upserts still pass PHP `DateTimeInterface` values to the driver as-is, which can encode them as empty
+documents. Keyed upserts convert them to BSON dates. Before switching an existing selector from that
+legacy encoding to a BSON date, backfill the stored key from the original date source.
 
 When an update can change a shard key and move a document between shards, pass one row per call.
 MongoDB requires a single-operation write for a cross-shard move.

@@ -52,9 +52,13 @@ class Grammar extends BaseGrammar
     }
 
     /** @internal Prepare keyed upsert values. Only assignments allow arrow notation. */
-    public function prepareFieldsForUpsert(array $values, array $literalFields): array
+    public function prepareFieldsForUpsert(array $values, ?array $literalFields = null): array
     {
-        return $this->prepareUpsertFieldValues($this->prepareFieldNamesForQuery($values, true, false, $literalFields));
+        if ($literalFields !== null) {
+            $values = $this->prepareFieldNamesForQuery($values, true, false, $literalFields);
+        }
+
+        return $this->prepareUpsertFieldValues($values);
     }
 
     private function prepareUpsertFieldValues(array $values): array

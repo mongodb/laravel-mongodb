@@ -46,6 +46,7 @@ use SortDirection;
 use stdClass;
 use TypeError;
 
+use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
@@ -1074,11 +1075,45 @@ class Builder extends BaseBuilder
         }
 
         $hasFixedUpdates = $fixedUpdates !== [];
-        $uniqueBy = array_fill_keys((array) $uniqueBy, true);
+        $uniqueBy = array_fill_keys($uniqueBy === '' ? [] : (array) $uniqueBy, true);
         $fixedUpdates = $this->grammar->prepareFieldsForUpsert($fixedUpdates, $uniqueBy + $updateColumns);
         $conflicts = array_intersect_key($updateColumns, $fixedUpdates);
         if ($conflicts !== []) {
             throw new InvalidArgumentException('Upsert columns cannot be both listed and assigned: ' . implode(', ', array_keys($conflicts)));
+        }
+
+        self::assertKeyIsNotOperator($fixedUpdates['_id'] ?? null);
+
+        // Validate the entire batch before any sequential writes or bulk flushes.
+        $rows = [];
+        foreach ($values as $value) {
+            // Preserve the original driver encoding for existing list-only upserts.
+            if ($hasFixedUpdates) {
+                $value = $this->grammar->prepareFieldsForUpsert($value);
+            }
+
+            $columns = $updateColumns;
+            // Accept an Eloquent key exposed as id when the selector explicitly names _id.
+            if (isset($uniqueBy['_id']) && ! isset($uniqueBy['id']) && ! array_key_exists('_id', $value) && array_key_exists('id', $value)) {
+                $value['_id'] = $this->convertKey($value['id']);
+                unset($value['id']);
+                if (isset($columns['id'])) {
+                    if (array_key_exists('_id', $fixedUpdates)) {
+                        throw new InvalidArgumentException('Upsert columns cannot be both listed and assigned: _id');
+                    }
+
+                    $columns['_id'] = true;
+                }
+            }
+
+            $missing = array_diff_key($uniqueBy, $value);
+            if ($missing !== []) {
+                throw new InvalidArgumentException('Missing upsert selector fields: ' . implode(', ', array_keys($missing)));
+            }
+
+            $selectorValues = array_intersect_key($value, $uniqueBy);
+            self::assertKeyIsNotOperator($value['_id'] ?? null);
+            $rows[] = [$value, $selectorValues, $columns];
         }
 
         $autoEncrypted = $hasFixedUpdates && $this->connection->isAutoEncryptionEnabled();
@@ -1086,18 +1121,17 @@ class Builder extends BaseBuilder
         $bulk = [];
         $affected = 0;
 
-        foreach ($values as $value) {
-            $selectorValues = array_intersect_key($value, $uniqueBy);
+        foreach ($rows as [$value, $selectorValues, $columns]) {
+            $filter = self::literalUpsertFilter($selectorValues);
             if ($hasFixedUpdates) {
-                $filter = self::literalUpsertFilter($selectorValues);
-                $listedUpdates = array_intersect_key($value, $updateColumns);
+                $listedUpdates = array_intersect_key($value, $columns);
                 $set = $fixedUpdates + $listedUpdates;
 
                 if (! $autoEncrypted && self::canBatchKeyedUpsert($filter, $value, $set)) {
                     $value = self::encodeUpsertValues($value);
                     $fixed = self::encodeUpsertValues($fixedUpdates);
                     $filter = self::literalUpsertFilter(array_intersect_key($value, $selectorValues));
-                    $listedUpdates = array_intersect_key($value, $updateColumns);
+                    $listedUpdates = array_intersect_key($value, $columns);
                     $set = $fixed + $listedUpdates;
 
                     $encoder ??= new BuilderEncoder();
@@ -1120,14 +1154,14 @@ class Builder extends BaseBuilder
 
             $operation = [];
             foreach ($value as $key => $val) {
-                if ($update === null || isset($updateColumns[$key])) {
+                if ($update === null || isset($columns[$key])) {
                     $operation['$set'][$key] = $val;
                 } else {
                     $operation['$setOnInsert'][$key] = $val;
                 }
             }
 
-            $bulk[] = ['updateOne' => [$selectorValues, $operation, ['upsert' => true]]];
+            $bulk[] = ['updateOne' => [$filter, $operation, ['upsert' => true]]];
         }
 
         return $affected + $this->executeUpsertBulk($bulk, $options);
@@ -1136,7 +1170,8 @@ class Builder extends BaseBuilder
     private static function literalUpsertFilter(array $selectorValues): array
     {
         foreach ($selectorValues as &$value) {
-            $value = ['$eq' => $value];
+            // On older servers, equality to null can also match BSON undefined.
+            $value = $value === null ? ['$eq' => null, '$type' => 'null'] : ['$eq' => $value];
         }
 
         return $selectorValues;

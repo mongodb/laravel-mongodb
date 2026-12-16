@@ -267,6 +267,42 @@ class ModelTest extends TestCase
         self::assertEquals($createdAt, $user->created_at);
     }
 
+    public function testUpsertConvertsModelIdsForMatchingAndWriting(): void
+    {
+        $user = User::create(['name' => 'Original']);
+        $id = $user->getKey();
+        self::assertIsString($id);
+
+        self::assertSame(1, User::upsert([['id' => $id, 'name' => 'Updated']], '_id', ['name']));
+        self::assertSame(1, User::upsert([['name' => 'Updated']], 'name', ['_id' => new ObjectID($id), 'name' => 'Matched']));
+        self::assertSame('Matched', $user->refresh()->name);
+        self::assertSame(1, User::count());
+
+        $newId = new ObjectID();
+        self::assertSame(1, User::upsert([['id' => (string) $newId, 'name' => 'New']], '_id', ['name' => 'Matched']));
+        $stored = DB::connection('mongodb')->getCollection('users')->findOne(['_id' => $newId]);
+        self::assertNotNull($stored);
+        self::assertSame('New', $stored['name']);
+    }
+
+    public function testUpsertByLiteralIdStillMatchesExistingModelRows(): void
+    {
+        $collection = DB::connection('mongodb')->getCollection('users');
+        $index = $collection->createIndex(['id' => 1], ['unique' => true]);
+        $key = new ObjectID();
+        $id = (string) new ObjectID();
+        $collection->insertOne(['_id' => $key, 'id' => $id, 'name' => 'Original']);
+
+        try {
+            self::assertSame(1, User::upsert([['id' => $id, 'name' => 'Listed']], 'id', ['name']));
+            self::assertSame(1, User::upsert([['id' => $id, 'name' => 'Ignored']], 'id', ['name' => 'Keyed']));
+            self::assertSame('Keyed', $collection->findOne(['_id' => $key])['name']);
+            self::assertSame(1, User::count());
+        } finally {
+            $collection->dropIndex($index);
+        }
+    }
+
     public function testManualStringId(): void
     {
         $user        = new User();
