@@ -17,6 +17,7 @@ use Illuminate\Testing\Assert;
 use Illuminate\Tests\Database\DatabaseQueryBuilderTest;
 use InvalidArgumentException;
 use LogicException;
+use MongoDB\BSON\Binary;
 use MongoDB\BSON\Document;
 use MongoDB\BSON\ObjectId;
 use MongoDB\BSON\PackedArray;
@@ -46,7 +47,9 @@ use function key;
 use function md5;
 use function method_exists;
 use function sort;
+use function str_repeat;
 use function strlen;
+use function version_compare;
 
 class QueryBuilderTest extends TestCase
 {
@@ -1303,6 +1306,578 @@ class QueryBuilderTest extends TestCase
         $this->assertSame(1, $result);
         $this->assertSame(2, DB::table('users')->count());
         $this->assertSame('bar3', DB::table('users')->where('email', 'foo')->first()->name);
+    }
+
+    public function testUpsertWithKeyedAndListedUpdateColumns(): void
+    {
+        $query = DB::table('users');
+
+        self::assertSame(1, $query->upsert(
+            [['email' => 'foo@example.com', 'name' => 'Original', 'role' => 'reader', 'note' => 'original note']],
+            ['email'],
+            ['name', 'active' => true, 'role' => null, 'label' => 'note'],
+        ));
+
+        $inserted = $query->first();
+        self::assertObjectNotHasProperty('active', $inserted);
+        self::assertSame('reader', $inserted->role);
+        self::assertObjectNotHasProperty('label', $inserted);
+        self::assertSame('Original', $inserted->name);
+
+        self::assertSame(1, $query->upsert(
+            [['email' => 'foo@example.com', 'name' => 'Changed', 'role' => 'reader', 'note' => 'changed note']],
+            ['email'],
+            ['name', 'active' => false, 'role' => 'editor', 'label' => 'note'],
+        ));
+
+        $updated = $query->sole();
+        self::assertEquals($inserted->id, $updated->id);
+        self::assertFalse($updated->active);
+        self::assertSame('editor', $updated->role);
+        self::assertSame('note', $updated->label);
+        self::assertSame('Changed', $updated->name);
+        self::assertSame('original note', $updated->note);
+    }
+
+    public function testUpsertBatchesKeyedUpdatesInInputOrder(): void
+    {
+        $query = DB::table('users');
+        $query->insert(['email' => 'existing@example.com', 'role' => 'reader', 'note' => 'existing note']);
+        $rows = [['email' => 'existing@example.com', 'name' => 'Updated', 'note' => 'ignored note']];
+        for ($index = 1; $index < 999; $index++) {
+            $rows[] = ['email' => $index . '@example.com', 'name' => 'First', 'note' => '$literal note'];
+        }
+
+        $rows[] = ['email' => '1@example.com', 'name' => 'Repeated', 'note' => 'ignored note'];
+
+        DB::enableQueryLog();
+        try {
+            self::assertSame(1000, $query->upsert($rows, 'email', ['name', 'role' => '$editor']));
+            self::assertCount(1, DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        self::assertSame(999, $query->count());
+        self::assertSame('$editor', (clone $query)->where('email', 'existing@example.com')->sole()->role);
+        self::assertObjectNotHasProperty('role', (clone $query)->where('email', '2@example.com')->sole());
+
+        $repeated = $query->where('email', '1@example.com')->sole();
+        self::assertSame('$editor', $repeated->role);
+        self::assertSame('Repeated', $repeated->name);
+        self::assertSame('$literal note', $repeated->note);
+    }
+
+    public function testUpsertKeepsOrderWhenSomeRowsNeedModifierUpdates(): void
+    {
+        $query = DB::table('users');
+        $rows = [
+            ['email' => 'foo@example.com', 'name' => 'First', 'note' => 'first note'],
+            ['email' => 'foo@example.com', 'name' => 'Second', 'profile.active' => true, 'note' => 'ignored note'],
+            ['email' => 'foo@example.com', 'name' => 'Third', 'note' => 'ignored note'],
+        ];
+
+        self::assertSame(3, $query->upsert($rows, 'email', ['name', 'profile.active', 'role' => 'editor']));
+        $row = $query->sole();
+        self::assertSame('first note', $row->note);
+        self::assertSame(['active' => true], $row->profile);
+        self::assertSame('Third', $row->name);
+    }
+
+    #[TestWith(['address.country'])]
+    #[TestWith(['address->country'])]
+    public function testUpsertWithKeyedNestedUpdatePreservesSiblingFields(string $column): void
+    {
+        $query = DB::table('users');
+        $values = ['email' => 'foo@example.com', 'address' => ['country' => 'Belgium', 'city' => 'Brussels']];
+        $update = [$column => 'England'];
+
+        self::assertSame(1, $query->upsert($values, 'email', $update));
+        self::assertSame($values['address'], $query->sole()->address);
+
+        $query->update(['address.city' => 'Ghent']);
+        self::assertSame(1, $query->upsert($values, 'email', $update));
+        self::assertSame(['country' => 'England', 'city' => 'Ghent'], $query->sole()->address);
+    }
+
+    public function testUpsertAcceptsTheIdAliasForAnExplicitPrimaryKeySelector(): void
+    {
+        $query = DB::table('users');
+        $values = [['id' => 'user-id', 'name' => 'Original'], ['id' => 'user-id', 'name' => 'Changed']];
+
+        self::assertSame(2, $query->upsert($values, '_id', ['name', '_id' => 'user-id']));
+
+        $stored = $query->raw()->findOne();
+        self::assertSame('user-id', $stored['_id']);
+        self::assertArrayNotHasKey('id', $stored->getArrayCopy());
+        self::assertSame('Changed', $stored['name']);
+        self::assertSame(1, $query->count());
+        self::assertSame(0, $query->upsert($values[1], '_id', ['name', '_id' => 'user-id']));
+    }
+
+    public function testUpsertPreservesExplicitStringIdEvenWhenAnObjectIdHasTheSameHexValue(): void
+    {
+        $query = DB::table('users');
+        $objectId = new ObjectId();
+        $stringId = (string) $objectId;
+        $collection = $query->raw();
+        $collection->insertMany([
+            ['_id' => $stringId, 'name' => 'String'],
+            ['_id' => $objectId, 'name' => 'ObjectId'],
+        ]);
+
+        self::assertSame(1, $query->upsert([['_id' => $stringId, 'name' => 'Updated']], '_id', ['name']));
+        self::assertSame(1, $query->upsert([['name' => 'Updated']], 'name', ['_id' => $stringId, 'name' => 'Matched']));
+        self::assertSame('Matched', $collection->findOne(['_id' => $stringId])['name']);
+        self::assertSame('ObjectId', $collection->findOne(['_id' => $objectId])['name']);
+        self::assertSame(2, $query->count());
+    }
+
+    public function testUpsertWithListedColumnsPreservesEmbeddedKeys(): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $index = $collection->createIndex(['tenant' => 1], ['unique' => true]);
+
+        try {
+            $tenant = ['id' => 'sample-tenant'];
+            $collection->insertOne(['tenant' => $tenant, 'name' => 'Original']);
+
+            self::assertSame(1, $query->upsert([['tenant' => $tenant, 'name' => 'Updated']], 'tenant', ['name']));
+            self::assertSame(1, $query->count());
+            self::assertSame('Updated', $collection->findOne(['tenant' => $tenant])['name']);
+
+            self::assertSame(1, $query->upsert([['tenant.id' => 'sample-tenant', 'name' => 'Matched by path']], 'tenant.id', ['name']));
+            self::assertSame(1, $query->count());
+            self::assertSame('Matched by path', $collection->findOne(['tenant' => $tenant])['name']);
+        } finally {
+            $collection->dropIndex($index);
+        }
+    }
+
+    public function testUpsertWithLiteralIdIgnoresAnUnrelatedPrimaryKey(): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $index = $collection->createIndex(['id' => 1], ['unique' => true]);
+
+        try {
+            $collection->insertMany([
+                ['_id' => 'legacy', 'id' => 'sample-id', 'name' => 'Original'],
+                ['_id' => 'sample-id', 'id' => 'other-id', 'name' => 'Canonical'],
+            ]);
+
+            self::assertSame(1, $query->upsert([['id' => 'sample-id', 'name' => 'Updated']], 'id', ['name']));
+            self::assertSame('Updated', $collection->findOne(['_id' => 'legacy'])['name']);
+            self::assertSame('Canonical', $collection->findOne(['_id' => 'sample-id'])['name']);
+
+            self::assertSame(1, $query->upsert([['id' => 'new-id', 'name' => 'New']], 'id', ['name']));
+            self::assertSame('New', $collection->findOne(['id' => 'new-id'])['name']);
+            self::assertSame(3, $query->count());
+        } finally {
+            $collection->dropIndex($index);
+        }
+    }
+
+    #[TestWith([['$ref' => 'items', '$id' => 'item']])]
+    #[TestWith([['$kind' => 'local'], '5.0'])]
+    public function testUpsertMatchesDocumentValuesInALiteralIdSelector(array $id, ?string $minimumVersion = null): void
+    {
+        if ($minimumVersion !== null && version_compare($this->getConnection('mongodb')->getServerVersion(), $minimumVersion, '<')) {
+            self::markTestSkipped('Dollar-prefixed field names outside DBRefs require MongoDB 5.0.');
+        }
+
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $collection->insertOne(['_id' => 'existing', 'id' => $id, 'name' => 'Original']);
+
+        self::assertSame(1, $query->upsert(['id' => $id, 'name' => 'Listed'], 'id', ['name']));
+        self::assertSame('Listed', $collection->findOne(['_id' => 'existing'])['name']);
+        self::assertSame(1, $query->upsert(['id' => $id], 'id', ['name' => 'Keyed']));
+        self::assertSame('Keyed', $collection->findOne(['_id' => 'existing'])['name']);
+        self::assertSame(1, $query->count());
+    }
+
+    #[TestWith(['_id'])]
+    #[TestWith(['id'])]
+    public function testUpsertRejectsOperatorDocumentsForThePrimaryKey(string $field): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The value used as a document id or relation key cannot contain the MongoDB operator "$ne".');
+
+        DB::table('users')->upsert([$field => ['$ne' => null], 'name' => 'Updated'], '_id', ['name']);
+    }
+
+    #[TestWith([['name']])]
+    #[TestWith([['name', 'active' => true]])]
+    public function testUpsertDoesNotMatchAPartialLegacySelector(array $update): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $collection->insertMany([
+            ['_id' => 'first', 'tenant' => 'acme', 'name' => 'First'],
+            ['_id' => 'second', 'tenant' => 'acme', 'name' => 'Second'],
+        ]);
+
+        self::assertSame(1, $query->upsert(['id' => 'second', 'tenant' => 'acme', 'name' => 'Updated'], ['_id', 'tenant'], $update));
+        self::assertSame('First', $collection->findOne(['_id' => 'first'])['name']);
+        self::assertSame('Updated', $collection->findOne(['_id' => 'second'])['name']);
+        self::assertSame(2, $query->count());
+    }
+
+    #[TestWith([['id', 'tenant'], ['_id' => 'second', 'tenant' => 'acme'], 'id'])]
+    #[TestWith([['tenant.id'], ['tenant' => ['id' => 'acme']], 'tenant.id'])]
+    public function testUpsertRejectsMissingSelectorFieldsBeforeWriting(array $selector, array $incompleteRow, string $missing): void
+    {
+        $query = DB::table('users');
+        $query->raw()->insertOne(['_id' => 'first', 'id' => 'first', 'tenant' => ['id' => 'first'], 'name' => 'Original']);
+        $firstRow = ['id' => 'first', 'tenant' => ['id' => 'first'], 'tenant.id' => 'first'];
+
+        try {
+            $query->upsert([$firstRow, $incompleteRow], $selector, ['name' => 'Wrong']);
+            self::fail('The incomplete selector was accepted.');
+        } catch (InvalidArgumentException $e) {
+            self::assertSame('Missing upsert selector fields: ' . $missing, $e->getMessage());
+        }
+
+        self::assertSame('Original', $query->sole()->name);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testUpsertMatchesADateSelectorByItsBsonType(bool $keyed): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $instant = new DateTimeImmutable('2026-01-01T12:00:00Z');
+        $date = new UTCDateTime($instant);
+        $collection->insertMany([
+            ['_id' => 'document', 'key' => (object) [], 'name' => 'Document'],
+            ['_id' => 'date', 'key' => $date, 'name' => 'Date'],
+        ]);
+
+        $update = $keyed ? ['name', 'active' => true] : ['name'];
+        self::assertSame(1, $query->upsert(['key' => $keyed ? $instant : $date, 'name' => 'Updated'], 'key', $update));
+        self::assertSame('Document', $collection->findOne(['_id' => 'document'])['name']);
+        self::assertSame('Updated', $collection->findOne(['_id' => 'date'])['name']);
+        self::assertSame(2, $query->count());
+    }
+
+    public function testListedUpsertPreservesLegacyDateSelectorEncoding(): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $index = $collection->createIndex(['key' => 1], ['unique' => true]);
+        $instant = new DateTimeImmutable('2026-01-01T12:00:00Z');
+
+        try {
+            // Older upserts handed the date straight to the driver, which stored an empty document.
+            $collection->insertOne(['_id' => 'legacy', 'key' => (object) [], 'name' => 'Original']);
+
+            self::assertSame(1, $query->upsert(['key' => $instant, 'name' => 'Updated'], 'key', ['name']));
+            $stored = $collection->findOne(['_id' => 'legacy']);
+            self::assertSame('Updated', $stored['name']);
+            self::assertSame([], $stored['key']->getArrayCopy());
+            self::assertSame(1, $query->count());
+        } finally {
+            $collection->dropIndex($index);
+        }
+    }
+
+    #[TestWith(['kind'])]
+    #[TestWith(['$kind'])]
+    public function testListedAndKeyedUpsertsPreserveLiteralIdData(string $field): void
+    {
+        if ($field === '$kind' && version_compare($this->getConnection('mongodb')->getServerVersion(), '5.0', '<')) {
+            self::markTestSkipped('Dollar-prefixed field names require MongoDB 5.0.');
+        }
+
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $id = [$field => 'local'];
+
+        self::assertSame(1, $query->upsert(['email' => 'list@example.com', 'id' => $id], 'email', ['id']));
+        self::assertSame(1, $query->upsert(['email' => 'keyed@example.com', 'id' => $id], 'email', ['id' => 'matched']));
+        foreach ($collection->find() as $row) {
+            self::assertInstanceOf(ObjectId::class, $row['_id']);
+            self::assertSame($id, $row['id']->getArrayCopy());
+        }
+
+        self::assertSame(1, $query->upsert(['email' => 'list@example.com'], 'email', ['id' => 'matched']));
+        self::assertSame('matched', $collection->findOne(['email' => 'list@example.com'])['id']);
+    }
+
+    public function testKeyedUpsertDistinguishesNullFromMissingAndUndefinedSelectorFields(): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $index = $collection->createIndex(['key' => 1], ['unique' => true, 'sparse' => true]);
+        $collection->insertOne(['_id' => 'missing', 'name' => 'Missing']);
+        $collection->insertOne(Document::fromJSON('{"_id": "undefined", "key": {"$undefined": true}, "name": "Undefined"}'));
+
+        try {
+            $row = ['key' => null, 'name' => 'Null'];
+            self::assertSame(1, $query->upsert($row, 'key', ['name' => 'Matched']));
+            self::assertSame('Null', $collection->findOne(['key' => ['$type' => 'null']])['name'] ?? null);
+            self::assertSame(1, $query->upsert($row, 'key', ['name' => 'Matched']));
+            self::assertSame('Matched', $collection->findOne(['key' => ['$type' => 'null']])['name']);
+            self::assertSame('Missing', $collection->findOne(['_id' => 'missing'])['name']);
+            self::assertSame('Undefined', $collection->findOne(['_id' => 'undefined'])['name']);
+            self::assertSame(3, $query->count());
+        } finally {
+            $collection->dropIndex($index);
+        }
+    }
+
+    public function testKeyedUpsertMatchesARegexAsLiteralBson(): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $regex = new Regex('^example');
+        $collection->insertMany([
+            ['_id' => 'string', 'key' => 'example value', 'name' => 'String'],
+            ['_id' => 'regex', 'key' => $regex, 'name' => 'Regex'],
+        ]);
+
+        self::assertSame(1, $query->upsert(['key' => $regex], 'key', ['name' => 'Matched']));
+        self::assertSame('Matched', $collection->findOne(['_id' => 'regex'])['name']);
+        self::assertSame('String', $collection->findOne(['_id' => 'string'])['name']);
+        self::assertSame(2, $query->count());
+    }
+
+    #[TestWith([['label->text']])]
+    #[TestWith([['label->text', 'active' => true]])]
+    public function testUpsertPreservesLiteralListedArrowFieldNames(array $update): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $collection->insertOne(['code->value' => 'key', 'label->text' => 'Original', 'label' => ['text' => 'Nested']]);
+
+        self::assertSame(1, $query->upsert(['code->value' => 'key', 'label->text' => 'Updated'], 'code->value', $update));
+        $stored = $collection->findOne(['code->value' => 'key']);
+        self::assertSame('Updated', $stored['label->text']);
+        self::assertSame('Nested', $stored['label']['text']);
+        self::assertSame(1, $query->count());
+    }
+
+    public function testUpsertBatchesListedIdUpdatesWithoutReadCommands(): void
+    {
+        $query = DB::table('users');
+        $rows = [];
+        for ($index = 0; $index < 1000; $index++) {
+            $rows[] = ['id' => 'raw-' . $index, 'name' => 'Original'];
+        }
+
+        DB::enableQueryLog();
+        try {
+            self::assertSame(1000, $query->upsert($rows, 'id', ['name']));
+            self::assertCount(1, DB::getQueryLog());
+            DB::flushQueryLog();
+
+            self::assertSame(0, $query->upsert([['id' => 'raw-0', 'name' => 'Ignored']], 'id', []));
+            self::assertCount(1, DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        self::assertSame('Original', $query->raw()->findOne(['id' => 'raw-0'])['name']);
+        self::assertSame(1000, $query->count());
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testListedAndKeyedUpsertsShareTheLiteralIdIndex(bool $keyedFirst): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $index = $collection->createIndex(['id' => 1], ['unique' => true]);
+        $listed = ['name'];
+        $keyed = ['name', 'active' => true];
+
+        try {
+            self::assertSame(1, $query->upsert(['id' => 'shared', 'name' => 'Original'], 'id', $keyedFirst ? $keyed : $listed));
+            self::assertSame('Original', $collection->findOne(['id' => 'shared'])['name']);
+            self::assertSame(1, $query->upsert(['id' => 'shared', 'name' => 'Updated'], 'id', $keyedFirst ? $listed : $keyed));
+            self::assertSame('Updated', $collection->findOne(['id' => 'shared'])['name']);
+            self::assertSame(1, $query->count());
+        } finally {
+            $collection->dropIndex($index);
+        }
+    }
+
+    #[TestWith(['tenant.id'])]
+    #[TestWith(['tenant->id'])]
+    public function testKeyedUpsertUpdatesTheLegacyEmbeddedSelectorPath(string $column): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $collection->insertOne(['tenant' => ['id' => 'old', 'name' => 'Acme']]);
+
+        self::assertSame(1, $query->upsert(['tenant.id' => 'old'], 'tenant.id', [$column => 'new']));
+        self::assertSame(0, $collection->countDocuments(['tenant.id' => 'old']));
+        $row = $collection->findOne(['tenant.id' => 'new']);
+        self::assertSame(['id' => 'new', 'name' => 'Acme'], $row['tenant']->getArrayCopy());
+    }
+
+    public function testKeyedUpsertMatchesLegacyEmbeddedKeys(): void
+    {
+        $query = DB::table('users');
+        $tenant = ['id' => 'sample-tenant'];
+        $query->raw()->insertOne(['tenant' => $tenant, 'name' => 'Original']);
+
+        self::assertSame(1, $query->upsert(
+            [['tenant' => $tenant, 'profile.active' => true]],
+            'tenant',
+            ['profile.active', 'tenant.id' => 'updated-tenant', 'name' => 'Updated'],
+        ));
+        self::assertSame(1, $query->count());
+        $row = $query->raw()->findOne();
+        self::assertSame('Updated', $row['name']);
+        self::assertTrue($row['profile']['active']);
+        self::assertSame(['id' => 'updated-tenant'], $row['tenant']->getArrayCopy());
+    }
+
+    #[TestWith(['id'])]
+    #[TestWith(['_id'])]
+    public function testListedAndKeyedUpsertsPreserveEmbeddedSelectorBson(string $idField): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $index = $collection->createIndex(['tenant' => 1], ['unique' => true]);
+        $tenant = [$idField => 'sample', 'region' => 'be'];
+
+        try {
+            self::assertSame(1, $query->upsert(['tenant' => $tenant, 'name' => 'Original'], 'tenant', ['name' => 'Keyed']));
+            $storedTenant = $collection->findOne()['tenant']->getArrayCopy();
+            self::assertSame($tenant, $storedTenant);
+            self::assertSame(1, $query->upsert(['tenant' => $storedTenant, 'name' => 'Listed'], 'tenant', ['name']));
+            self::assertSame(1, $query->upsert(['tenant' => $storedTenant], 'tenant', ['name' => 'Keyed']));
+            self::assertSame('Keyed', $collection->findOne(['tenant' => $tenant])['name']);
+            self::assertSame(1, $query->count());
+        } finally {
+            $collection->dropIndex($index);
+        }
+    }
+
+    public function testKeyedUpsertProjectsListedFieldsExactlyWithCaseInsensitiveCollation(): void
+    {
+        $database = DB::connection('mongodb')->getDatabase();
+        $database->createCollection('case_insensitive_upserts', ['collation' => ['locale' => 'en', 'strength' => 2]]);
+
+        try {
+            $query = DB::table('case_insensitive_upserts');
+            $query->insert(['email' => 'foo@example.com', 'title' => 'Old title', 'TITLE' => 'Keep this']);
+
+            self::assertSame(1, $query->upsert(
+                [['email' => 'foo@example.com', 'title' => 'New title', 'TITLE' => 'Insert only']],
+                'email',
+                ['title', 'role' => 'editor'],
+            ));
+            $row = $query->sole();
+            self::assertSame('New title', $row->title);
+            self::assertSame('Keep this', $row->TITLE);
+        } finally {
+            $database->dropCollection('case_insensitive_upserts');
+        }
+    }
+
+    public function testUpsertWithKeyedColumnsEncodesLargeListedValuesOnce(): void
+    {
+        $query = DB::table('users');
+        $payload = new Binary(str_repeat('x', 9 * 1024 * 1024), Binary::TYPE_GENERIC);
+        $row = ['email' => 'foo@example.com', 'payload' => $payload];
+        $update = ['payload', 'role' => 'editor'];
+
+        self::assertSame(1, $query->upsert([$row], 'email', $update));
+        $query->update(['payload' => null]);
+        self::assertSame(1, $query->upsert([$row], 'email', $update));
+        $stored = $query->sole();
+        self::assertEquals($payload, $stored->payload);
+        self::assertSame('editor', $stored->role);
+    }
+
+    public function testKeyedUpsertFallsBackWhenBothBranchesExceedTheBsonLimitTogether(): void
+    {
+        $query = DB::table('users');
+        $insert = new Binary(str_repeat('a', 9 * 1024 * 1024), Binary::TYPE_GENERIC);
+        $update = new Binary(str_repeat('b', 9 * 1024 * 1024), Binary::TYPE_GENERIC);
+        $row = ['email' => 'foo@example.com', 'payload' => $insert];
+
+        self::assertSame(1, $query->upsert([$row], 'email', ['payload' => $update]));
+        self::assertEquals($insert, $query->sole()->payload);
+        self::assertSame(1, $query->upsert([$row], 'email', ['payload' => $update]));
+        self::assertEquals($update, $query->sole()->payload);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testKeyedUpsertSendsTheSameBsonItMeasured(bool $oversizedPipeline): void
+    {
+        $query = DB::table('users');
+        $insertedValue = $oversizedPipeline ? str_repeat('a', 9 * 1024 * 1024) : 'first';
+        $fixedValue = $oversizedPipeline ? str_repeat('b', 9 * 1024 * 1024) : 'fixed';
+        $payload = new class ($insertedValue) implements Serializable {
+            public int $calls = 0;
+
+            public function __construct(private readonly string $firstValue)
+            {
+            }
+
+            public function bsonSerialize(): array
+            {
+                return ['value' => ++$this->calls === 1 ? $this->firstValue : str_repeat('x', 16 * 1024 * 1024)];
+            }
+        };
+
+        self::assertSame(1, $query->upsert(['email' => 'foo@example.com', 'payload' => $payload], 'email', ['payload' => $fixedValue]));
+        self::assertSame(1, $payload->calls);
+        self::assertSame(['value' => $insertedValue], $query->sole()->payload);
+    }
+
+    #[TestWith([[]])]
+    #[TestWith([''])]
+    public function testUpsertWithEmptyValuesSkipsUniqueColumnValidation(array|string $uniqueBy): void
+    {
+        self::assertSame(0, DB::table('users')->upsert([], $uniqueBy));
+    }
+
+    #[TestWith([[]])]
+    #[TestWith([''])]
+    public function testUpsertWithEmptyUniqueColumnsUsesAnEmptyFilter(array|string $uniqueBy): void
+    {
+        $query = DB::table('users');
+
+        self::assertSame(1, $query->upsert([['name' => 'New user']], $uniqueBy, ['name' => 'Matched user']));
+        self::assertSame('New user', $query->sole()->name);
+        self::assertSame(1, $query->upsert([['name' => 'Another user']], $uniqueBy, ['name' => 'Matched user']));
+        self::assertSame('Matched user', $query->sole()->name);
+    }
+
+    public function testUpsertWithEmptyUpdateColumnsOnlyInsertsMissingDocuments(): void
+    {
+        $query = DB::table('users');
+
+        self::assertSame(1, $query->upsert([['email' => 'foo@example.com', 'name' => 'Original']], 'email', []));
+        self::assertSame(0, $query->upsert([['email' => 'foo@example.com', 'name' => 'Changed']], 'email', []));
+        self::assertSame('Original', $query->sole()->name);
+    }
+
+    public function testUpsertRejectsQueryExpressionsAsFixedValues(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Upsert update values cannot be query expressions.');
+
+        DB::table('users')->upsert([['email' => 'foo@example.com']], 'email', ['score' => DB::raw('score + 1')]);
+    }
+
+    #[TestWith([['name' => 'Fixed', 'name'], 'name'])]
+    #[TestWith([['profile.active', 'profile->active' => true], 'profile.active'])]
+    public function testUpsertRejectsColumnsThatAreBothListedAndAssigned(array $update, string $column): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Upsert columns cannot be both listed and assigned: ' . $column);
+
+        DB::table('users')->upsert(['email' => 'foo@example.com'], 'email', $update);
     }
 
     public function testUnset()

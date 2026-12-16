@@ -205,6 +205,10 @@ the Laravel source, and prefer a concrete suggestion.
 ## Key behaviours to know
 
 - `id` is an alias of `_id`. It is exposed on the models and aliased in queries by the grammar.
+- `upsert()` treats selectors and listed columns as stored field names, even when the update also
+  contains keyed assignments. List-only upserts keep the driver's original value encoding; use
+  `UTCDateTime` to select a BSON date explicitly. A null selector needs a BSON null type check
+  because equality alone can also match missing fields or legacy BSON undefined.
 - `Query\Builder::convertKey()` converts an `_id` query value by its shape, after rejecting
   operator documents: a 24-character hex string becomes an `ObjectId`, and a 16-byte string
   containing a non-printable byte becomes a `Binary` of UUID subtype. Any other value is left
@@ -212,7 +216,8 @@ the Laravel source, and prefer a concrete suggestion.
 - For an embedded `*._id`, `Query\Builder::castKey()` applies the same shape-based conversion
   without the operator check, so operator documents stay allowed on embedded ids.
 - Operator documents (`['$ne' => ...]`) are rejected as an `_id` or a relation key value, to prevent
-  MQL injection. See `Query\Builder::assertKeyIsNotOperator()`.
+  MQL injection. See `Query\Builder::assertKeyIsNotOperator()`. An upsert on a literal `id` field
+  uses `$eq`, so valid BSON values such as DBRefs can contain `$`-prefixed keys.
 - A `$`-prefixed key is an update operator, not an attribute. `DocumentModel::setAttribute()` rejects
   it with a `MassAssignmentException`, so `fill()`, `forceFill()` and direct assignment cannot be
   used to run an operator update. Use `Query\Builder::update()` instead.

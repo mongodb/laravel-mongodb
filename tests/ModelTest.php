@@ -6,6 +6,7 @@ namespace MongoDB\Laravel\Tests;
 
 use Carbon\Carbon;
 use DateTime;
+use DateTimeImmutable;
 use Generator;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -242,6 +243,64 @@ class ModelTest extends TestCase
         $this->assertSame(1, $result);
         $this->assertSame(2, User::count());
         $this->assertSame('bar3', User::where('email', 'foo')->first()->name);
+    }
+
+    public function testUpsertWithKeyedUpdatedAt(): void
+    {
+        $createdAt = Carbon::parse('2024-12-01 00:00:00 UTC');
+        Carbon::setTestNow($createdAt);
+        $updatedAt = new DateTimeImmutable('2024-12-02 00:00:00 UTC');
+        $values = [['email' => 'foo@example.com', 'name' => 'Original']];
+
+        self::assertSame(1, User::upsert($values, ['email'], ['name', 'updated_at' => $updatedAt]));
+        $user = User::sole();
+        self::assertEquals($createdAt, $user->updated_at);
+
+        Carbon::setTestNow('2024-12-04 00:00:00 UTC');
+        $updatedAt = $updatedAt->modify('+1 day');
+        $values[0]['name'] = 'Changed';
+        self::assertSame(1, User::upsert($values, ['email'], ['name', 'updated_at' => $updatedAt]));
+
+        $user->refresh();
+        self::assertEquals($updatedAt, $user->updated_at);
+        self::assertSame('Changed', $user->name);
+        self::assertEquals($createdAt, $user->created_at);
+    }
+
+    public function testUpsertConvertsModelIdsForMatchingAndWriting(): void
+    {
+        $user = User::create(['name' => 'Original']);
+        $id = $user->getKey();
+        self::assertIsString($id);
+
+        self::assertSame(1, User::upsert([['id' => $id, 'name' => 'Updated']], '_id', ['name']));
+        self::assertSame(1, User::upsert([['name' => 'Updated']], 'name', ['_id' => new ObjectID($id), 'name' => 'Matched']));
+        self::assertSame('Matched', $user->refresh()->name);
+        self::assertSame(1, User::count());
+
+        $newId = new ObjectID();
+        self::assertSame(1, User::upsert([['id' => (string) $newId, 'name' => 'New']], '_id', ['name' => 'Matched']));
+        $stored = DB::connection('mongodb')->getCollection('users')->findOne(['_id' => $newId]);
+        self::assertNotNull($stored);
+        self::assertSame('New', $stored['name']);
+    }
+
+    public function testUpsertByLiteralIdStillMatchesExistingModelRows(): void
+    {
+        $collection = DB::connection('mongodb')->getCollection('users');
+        $index = $collection->createIndex(['id' => 1], ['unique' => true]);
+        $key = new ObjectID();
+        $id = (string) new ObjectID();
+        $collection->insertOne(['_id' => $key, 'id' => $id, 'name' => 'Original']);
+
+        try {
+            self::assertSame(1, User::upsert([['id' => $id, 'name' => 'Listed']], 'id', ['name']));
+            self::assertSame(1, User::upsert([['id' => $id, 'name' => 'Ignored']], 'id', ['name' => 'Keyed']));
+            self::assertSame('Keyed', $collection->findOne(['_id' => $key])['name']);
+            self::assertSame(1, User::count());
+        } finally {
+            $collection->dropIndex($index);
+        }
     }
 
     public function testManualStringId(): void

@@ -12,6 +12,10 @@ Same view applies in `references/eloquent-models.md`: models stay plain, the `en
 - The Automatic Encryption Shared Library (`crypt_shared`), loaded by the driver.
 - ext-mongodb 2.4.0+ when fields are referenced by their alternate key name, which is the default.
 
+For concurrent `upsert()` calls with keyed updates, include an unencrypted unique key (such as `_id`)
+in the selector and enforce it with a unique index. Automatic encryption uses separate match and insert
+writes, so a selector on encrypted fields alone does not prevent duplicate inserts.
+
 ## Configure the connection
 
 Encryption is configured once in `config/database.php`. The `encryptedFieldsMap` is the single source of truth for the client-side configuration; models carry no encryption metadata. The map is optional on the connection, because the server can supply the encryption configuration for server-side QE, but it is recommended for security and required to create an encrypted collection through this package (`mongodb:encryption:create-collection` or `Schema::createEncrypted()`).
