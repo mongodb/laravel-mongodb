@@ -24,12 +24,17 @@ use MongoDB\BSON\Regex;
 use MongoDB\BSON\Serializable;
 use MongoDB\BSON\Type;
 use MongoDB\BSON\UTCDateTime;
+use MongoDB\Builder\BuilderEncoder;
+use MongoDB\Builder\Expression as MongoExpression;
+use MongoDB\Builder\Pipeline as MongoPipeline;
 use MongoDB\Builder\Search;
+use MongoDB\Builder\Stage;
 use MongoDB\Builder\Stage\FluentFactoryTrait;
 use MongoDB\Builder\Type\QueryInterface;
 use MongoDB\Builder\Type\SearchOperatorInterface;
 use MongoDB\Builder\Type\StageInterface;
 use MongoDB\Driver\Cursor;
+use MongoDB\Driver\Exception\BulkWriteException;
 use MongoDB\Driver\Exception\ServerException;
 use MongoDB\Driver\ReadPreference;
 use MongoDB\Laravel\Connection;
@@ -43,12 +48,14 @@ use TypeError;
 
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_replace;
 use function array_values;
 use function assert;
@@ -82,6 +89,7 @@ use function preg_quote;
 use function preg_replace_callback;
 use function serialize;
 use function sprintf;
+use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
@@ -99,7 +107,11 @@ use const PREG_UNMATCHED_AS_NULL;
  */
 class Builder extends BaseBuilder
 {
+    private const MAX_BSON_DOCUMENT_SIZE = 16 * 1024 * 1024;
+
     private const REGEX_DELIMITERS = ['/', '#', '~'];
+
+    private const DUPLICATE_KEY_ERROR = 11000;
 
     /** Internal sentinel so array-of-wheres calls skip the $eq hardening. */
     private const UNSAFE_FIELD_QUERY = 'unsafe-field-query';
@@ -1025,7 +1037,12 @@ class Builder extends BaseBuilder
         return $this->performUpdate($values, $options);
     }
 
-    /** @inheritdoc */
+    /**
+     * @inheritdoc
+     *
+     * Pass one row per call when changing a shard key can move a document between shards.
+     * Concurrent keyed upserts with automatic encryption need a unique index on unencrypted selector fields.
+     */
     #[Override]
     public function upsert(array $values, $uniqueBy, $update = null): int
     {
@@ -1041,35 +1058,223 @@ class Builder extends BaseBuilder
         $this->applyBeforeQueryCallbacks();
 
         $options = $this->inheritConnectionOptions();
-        $uniqueBy = array_fill_keys((array) $uniqueBy, 1);
 
-        // If no update fields are specified, all fields are updated
-        if ($update !== null) {
-            $update = array_fill_keys((array) $update, 1);
+        $updateColumns = $fixedUpdates = [];
+        foreach ((array) $update as $column => $value) {
+            if (is_int($column)) {
+                $updateColumns[$value] = true;
+                continue;
+            }
+
+            if ($this->grammar->isExpression($value)) {
+                throw new InvalidArgumentException('Upsert update values cannot be query expressions.');
+            }
+
+            $fixedUpdates[$column] = $value;
         }
 
+        $hasFixedUpdates = $fixedUpdates !== [];
+        $uniqueBy = array_fill_keys((array) $uniqueBy, true);
+        $fixedUpdates = $this->grammar->prepareFieldsForUpsert($fixedUpdates, $uniqueBy + $updateColumns);
+        $conflicts = array_intersect_key($updateColumns, $fixedUpdates);
+        if ($conflicts !== []) {
+            throw new InvalidArgumentException('Upsert columns cannot be both listed and assigned: ' . implode(', ', array_keys($conflicts)));
+        }
+
+        $autoEncrypted = $hasFixedUpdates && $this->connection->isAutoEncryptionEnabled();
+        $encoder = null;
         $bulk = [];
+        $affected = 0;
 
         foreach ($values as $value) {
-            $filter = $operation = [];
-            foreach ($value as $key => $val) {
-                if (isset($uniqueBy[$key])) {
-                    $filter[$key] = $val;
+            $selectorValues = array_intersect_key($value, $uniqueBy);
+            if ($hasFixedUpdates) {
+                $filter = self::literalUpsertFilter($selectorValues);
+                $listedUpdates = array_intersect_key($value, $updateColumns);
+                $set = $fixedUpdates + $listedUpdates;
+
+                if (! $autoEncrypted && self::canBatchKeyedUpsert($filter, $value, $set)) {
+                    $value = self::encodeUpsertValues($value);
+                    $fixed = self::encodeUpsertValues($fixedUpdates);
+                    $filter = self::literalUpsertFilter(array_intersect_key($value, $selectorValues));
+                    $listedUpdates = array_intersect_key($value, $updateColumns);
+                    $set = $fixed + $listedUpdates;
+
+                    $encoder ??= new BuilderEncoder();
+                    $operation = $encoder->encode(self::keyedUpsertPipeline($value, $listedUpdates, $fixed));
+                    $statement = Document::fromPHP(['q' => (object) $filter, 'u' => $operation, 'multi' => false, 'upsert' => true]);
+                    if (strlen((string) $statement) <= self::MAX_BSON_DOCUMENT_SIZE) {
+                        // Reuse the measured BSON instead of invoking user serializers again.
+                        $bulk[] = ['updateOne' => [$statement->get('q'), $statement->get('u'), ['upsert' => true]]];
+                        continue;
+                    }
                 }
 
-                if ($update === null || array_key_exists($key, $update)) {
+                $affected += $this->executeUpsertBulk($bulk, $options);
+                $bulk = [];
+                $affected += $autoEncrypted
+                    ? $this->upsertWithAutoEncryption($filter, $value, $set, $options)
+                    : $this->upsertWithFixedUpdates($filter, $value, $set, $options);
+                continue;
+            }
+
+            $operation = [];
+            foreach ($value as $key => $val) {
+                if ($update === null || isset($updateColumns[$key])) {
                     $operation['$set'][$key] = $val;
                 } else {
                     $operation['$setOnInsert'][$key] = $val;
                 }
             }
 
-            $bulk[] = ['updateOne' => [$filter, $operation, ['upsert' => true]]];
+            $bulk[] = ['updateOne' => [$selectorValues, $operation, ['upsert' => true]]];
+        }
+
+        return $affected + $this->executeUpsertBulk($bulk, $options);
+    }
+
+    private static function literalUpsertFilter(array $selectorValues): array
+    {
+        foreach ($selectorValues as &$value) {
+            $value = ['$eq' => $value];
+        }
+
+        return $selectorValues;
+    }
+
+    private static function encodeUpsertValues(array $values): array
+    {
+        return Document::fromPHP((object) $values)->toPHP([
+            'root' => 'array',
+            'document' => 'bson',
+            'array' => 'bson',
+        ]);
+    }
+
+    private static function canBatchKeyedUpsert(array $filter, array $values, array $set): bool
+    {
+        if (array_key_exists('_id', $filter)) {
+            return false;
+        }
+
+        foreach (array_keys($values + $set) as $field) {
+            if (! is_string($field) || str_contains($field, '.') || str_starts_with($field, '$')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function keyedUpsertPipeline(array $values, array $listedUpdates, array $fixedUpdates): MongoPipeline
+    {
+        // Reference one copy of the incoming row from both branches, so a large
+        // listed value does not exceed the BSON limit merely by being repeated.
+        $projection = [];
+        foreach (array_keys($listedUpdates) as $field) {
+            $projection[$field] = '$$row.' . $field;
+        }
+
+        return new MongoPipeline(Stage::replaceWith(MongoExpression::let(
+            ['row' => MongoExpression::literal((object) $values)],
+            MongoExpression::cond(
+                MongoExpression::eq(MongoExpression::type('$_id'), 'missing'),
+                '$$row',
+                MongoExpression::mergeObjects(
+                    '$$ROOT',
+                    (object) $projection,
+                    MongoExpression::literal((object) $fixedUpdates),
+                ),
+            ),
+        )));
+    }
+
+    private function executeUpsertBulk(array $bulk, array $options): int
+    {
+        if ($bulk === []) {
+            return 0;
         }
 
         $result = $this->collection->bulkWrite($bulk, $options);
 
         return $result->getInsertedCount() + $result->getUpsertedCount() + $result->getModifiedCount();
+    }
+
+    /** Return null when no document matched; zero means a match required no change. */
+    private function updateUpsertMatch(array $filter, array $set, array $options): ?int
+    {
+        $result = $this->collection->updateOne($filter, ['$set' => $set], $options);
+
+        return $result->getMatchedCount() > 0 ? $result->getModifiedCount() : null;
+    }
+
+    private function upsertWithFixedUpdates(array $filter, array $values, array $set, array $options): int
+    {
+        do {
+            $modified = $this->updateUpsertMatch($filter, $set, $options);
+            if ($modified !== null) {
+                return $modified;
+            }
+
+            $result = $this->collection->updateOne($filter, ['$setOnInsert' => (object) $values], $options + ['upsert' => true]);
+        } while ($result->getUpsertedCount() === 0);
+
+        return 1;
+    }
+
+    private function upsertWithAutoEncryption(array $filter, array $values, array $set, array $options): int
+    {
+        $modified = $this->updateUpsertMatch($filter, $set, $options);
+        if ($modified !== null) {
+            return $modified;
+        }
+
+        // Queryable Encryption does not support $setOnInsert on encrypted fields.
+        $inTransaction = $this->connection->getSession()?->isInTransaction();
+        try {
+            return $this->collection->insertOne(self::expandUpsertPaths($values), $options)->getInsertedCount();
+        } catch (BulkWriteException $e) {
+            if ($e->getCode() !== self::DUPLICATE_KEY_ERROR || $inTransaction) {
+                throw $e;
+            }
+
+            // A concurrent insert may now satisfy the filter. A conflict on a
+            // different unique key must still surface as a duplicate-key error.
+            return $this->updateUpsertMatch($filter, $set, $options) ?? throw $e;
+        }
+    }
+
+    private static function expandUpsertPaths(array $values): stdClass
+    {
+        $document = new stdClass();
+        foreach ($values as $path => $value) {
+            $segments = explode('.', (string) $path);
+            foreach ($segments as $segment) {
+                if ($segment === '' || $segment === '$' || str_starts_with($segment, '$[')) {
+                    throw new InvalidArgumentException(sprintf('Cannot insert a value at upsert path "%s".', $path));
+                }
+            }
+
+            $field = array_pop($segments);
+            $target = $document;
+            $prefix = '';
+
+            foreach ($segments as $segment) {
+                $prefix .= $segment;
+                if (array_key_exists($prefix, $values)) {
+                    throw new InvalidArgumentException(sprintf('Conflicting upsert paths "%s" and "%s".', $prefix, $path));
+                }
+
+                // MongoDB creates a document for a missing path, even when the next key is numeric.
+                $target->{$segment} ??= new stdClass();
+                $target = $target->{$segment};
+                $prefix .= '.';
+            }
+
+            $target->{$field} = $value;
+        }
+
+        return $document;
     }
 
     /** @inheritdoc */

@@ -32,6 +32,14 @@ $genres = Movie::raw(fn ($c) => $c->aggregate([
 
 Do **not** use `Movie::raw(fn ($c) => $c->distinct('field'))` via Eloquent if you expect a Collection — use `->distinct()->pluck()` instead.
 
+## Upserts
+
+Use dots for nested paths in row keys, selectors, and listed update columns; `->` in those names is literal.
+Keyed update assignments also accept `->` for nested paths.
+
+When an update can change a shard key and move a document between shards, pass one row per call.
+MongoDB requires a single-operation write for a cross-shard move.
+
 ## Relation aggregates
 
 `withCount()`, `withExists()`, `withSum()`, `withAvg()`, `withMin()` and `withMax()` are supported, as well as

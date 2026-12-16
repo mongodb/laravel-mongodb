@@ -17,6 +17,7 @@ use Illuminate\Testing\Assert;
 use Illuminate\Tests\Database\DatabaseQueryBuilderTest;
 use InvalidArgumentException;
 use LogicException;
+use MongoDB\BSON\Binary;
 use MongoDB\BSON\Document;
 use MongoDB\BSON\ObjectId;
 use MongoDB\BSON\PackedArray;
@@ -46,6 +47,7 @@ use function key;
 use function md5;
 use function method_exists;
 use function sort;
+use function str_repeat;
 use function strlen;
 
 class QueryBuilderTest extends TestCase
@@ -1303,6 +1305,207 @@ class QueryBuilderTest extends TestCase
         $this->assertSame(1, $result);
         $this->assertSame(2, DB::table('users')->count());
         $this->assertSame('bar3', DB::table('users')->where('email', 'foo')->first()->name);
+    }
+
+    public function testUpsertWithKeyedAndListedUpdateColumns(): void
+    {
+        $query = DB::table('users');
+
+        self::assertSame(1, $query->upsert(
+            [['email' => 'foo@example.com', 'name' => 'Original', 'role' => 'reader', 'note' => 'original note']],
+            ['email'],
+            ['name', 'active' => true, 'role' => null, 'label' => 'note'],
+        ));
+
+        $inserted = $query->first();
+        self::assertObjectNotHasProperty('active', $inserted);
+        self::assertSame('reader', $inserted->role);
+        self::assertObjectNotHasProperty('label', $inserted);
+        self::assertSame('Original', $inserted->name);
+
+        self::assertSame(1, $query->upsert(
+            [['email' => 'foo@example.com', 'name' => 'Changed', 'role' => 'reader', 'note' => 'changed note']],
+            ['email'],
+            ['name', 'active' => false, 'role' => 'editor', 'label' => 'note'],
+        ));
+
+        $updated = $query->sole();
+        self::assertEquals($inserted->id, $updated->id);
+        self::assertFalse($updated->active);
+        self::assertSame('editor', $updated->role);
+        self::assertSame('note', $updated->label);
+        self::assertSame('Changed', $updated->name);
+        self::assertSame('original note', $updated->note);
+    }
+
+    public function testUpsertBatchesKeyedUpdatesInInputOrder(): void
+    {
+        $query = DB::table('users');
+        $query->insert(['email' => 'existing@example.com', 'role' => 'reader', 'note' => 'existing note']);
+        $rows = [['email' => 'existing@example.com', 'name' => 'Updated', 'note' => 'ignored note']];
+        for ($index = 1; $index < 999; $index++) {
+            $rows[] = ['email' => $index . '@example.com', 'name' => 'First', 'note' => '$literal note'];
+        }
+
+        $rows[] = ['email' => '1@example.com', 'name' => 'Repeated', 'note' => 'ignored note'];
+
+        DB::enableQueryLog();
+        try {
+            self::assertSame(1000, $query->upsert($rows, 'email', ['name', 'role' => '$editor']));
+            self::assertCount(1, DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        self::assertSame(999, $query->count());
+        self::assertSame('$editor', (clone $query)->where('email', 'existing@example.com')->sole()->role);
+        self::assertObjectNotHasProperty('role', (clone $query)->where('email', '2@example.com')->sole());
+
+        $repeated = $query->where('email', '1@example.com')->sole();
+        self::assertSame('$editor', $repeated->role);
+        self::assertSame('Repeated', $repeated->name);
+        self::assertSame('$literal note', $repeated->note);
+    }
+
+    public function testUpsertKeepsOrderWhenSomeRowsNeedModifierUpdates(): void
+    {
+        $query = DB::table('users');
+        $rows = [
+            ['email' => 'foo@example.com', 'name' => 'First', 'note' => 'first note'],
+            ['email' => 'foo@example.com', 'name' => 'Second', 'profile.active' => true, 'note' => 'ignored note'],
+            ['email' => 'foo@example.com', 'name' => 'Third', 'note' => 'ignored note'],
+        ];
+
+        self::assertSame(3, $query->upsert($rows, 'email', ['name', 'profile.active', 'role' => 'editor']));
+        $row = $query->sole();
+        self::assertSame('first note', $row->note);
+        self::assertSame(['active' => true], $row->profile);
+        self::assertSame('Third', $row->name);
+    }
+
+    #[TestWith(['address.country'])]
+    #[TestWith(['address->country'])]
+    public function testUpsertWithKeyedNestedUpdatePreservesSiblingFields(string $column): void
+    {
+        $query = DB::table('users');
+        $values = ['email' => 'foo@example.com', 'address' => ['country' => 'Belgium', 'city' => 'Brussels']];
+        $update = [$column => 'England'];
+
+        self::assertSame(1, $query->upsert($values, 'email', $update));
+        self::assertSame($values['address'], $query->sole()->address);
+
+        $query->update(['address.city' => 'Ghent']);
+        self::assertSame(1, $query->upsert($values, 'email', $update));
+        self::assertSame(['country' => 'England', 'city' => 'Ghent'], $query->sole()->address);
+    }
+
+    public function testKeyedUpsertMatchesARegexAsLiteralBson(): void
+    {
+        $query = DB::table('users');
+        $collection = $query->raw();
+        $regex = new Regex('^example');
+        $collection->insertMany([
+            ['_id' => 'string', 'key' => 'example value', 'name' => 'String'],
+            ['_id' => 'regex', 'key' => $regex, 'name' => 'Regex'],
+        ]);
+
+        self::assertSame(1, $query->upsert(['key' => $regex], 'key', ['name' => 'Matched']));
+        self::assertSame('Matched', $collection->findOne(['_id' => 'regex'])['name']);
+        self::assertSame('String', $collection->findOne(['_id' => 'string'])['name']);
+        self::assertSame(2, $query->count());
+    }
+
+    public function testKeyedUpsertProjectsListedFieldsExactlyWithCaseInsensitiveCollation(): void
+    {
+        $database = DB::connection('mongodb')->getDatabase();
+        $database->createCollection('case_insensitive_upserts', ['collation' => ['locale' => 'en', 'strength' => 2]]);
+
+        try {
+            $query = DB::table('case_insensitive_upserts');
+            $query->insert(['email' => 'foo@example.com', 'title' => 'Old title', 'TITLE' => 'Keep this']);
+
+            self::assertSame(1, $query->upsert(
+                [['email' => 'foo@example.com', 'title' => 'New title', 'TITLE' => 'Insert only']],
+                'email',
+                ['title', 'role' => 'editor'],
+            ));
+            $row = $query->sole();
+            self::assertSame('New title', $row->title);
+            self::assertSame('Keep this', $row->TITLE);
+        } finally {
+            $database->dropCollection('case_insensitive_upserts');
+        }
+    }
+
+    public function testUpsertWithKeyedColumnsEncodesLargeListedValuesOnce(): void
+    {
+        $query = DB::table('users');
+        $payload = new Binary(str_repeat('x', 9 * 1024 * 1024), Binary::TYPE_GENERIC);
+        $row = ['email' => 'foo@example.com', 'payload' => $payload];
+        $update = ['payload', 'role' => 'editor'];
+
+        self::assertSame(1, $query->upsert([$row], 'email', $update));
+        $query->update(['payload' => null]);
+        self::assertSame(1, $query->upsert([$row], 'email', $update));
+        $stored = $query->sole();
+        self::assertEquals($payload, $stored->payload);
+        self::assertSame('editor', $stored->role);
+    }
+
+    public function testKeyedUpsertFallsBackWhenBothBranchesExceedTheBsonLimitTogether(): void
+    {
+        $query = DB::table('users');
+        $insert = new Binary(str_repeat('a', 9 * 1024 * 1024), Binary::TYPE_GENERIC);
+        $update = new Binary(str_repeat('b', 9 * 1024 * 1024), Binary::TYPE_GENERIC);
+        $row = ['email' => 'foo@example.com', 'payload' => $insert];
+
+        self::assertSame(1, $query->upsert([$row], 'email', ['payload' => $update]));
+        self::assertEquals($insert, $query->sole()->payload);
+        self::assertSame(1, $query->upsert([$row], 'email', ['payload' => $update]));
+        self::assertEquals($update, $query->sole()->payload);
+    }
+
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testKeyedUpsertSendsTheSameBsonItMeasured(bool $oversizedPipeline): void
+    {
+        $query = DB::table('users');
+        $insertedValue = $oversizedPipeline ? str_repeat('a', 9 * 1024 * 1024) : 'first';
+        $fixedValue = $oversizedPipeline ? str_repeat('b', 9 * 1024 * 1024) : 'fixed';
+        $payload = new class ($insertedValue) implements Serializable {
+            public int $calls = 0;
+
+            public function __construct(private readonly string $firstValue)
+            {
+            }
+
+            public function bsonSerialize(): array
+            {
+                return ['value' => ++$this->calls === 1 ? $this->firstValue : str_repeat('x', 16 * 1024 * 1024)];
+            }
+        };
+
+        self::assertSame(1, $query->upsert(['email' => 'foo@example.com', 'payload' => $payload], 'email', ['payload' => $fixedValue]));
+        self::assertSame(1, $payload->calls);
+        self::assertSame(['value' => $insertedValue], $query->sole()->payload);
+    }
+
+    public function testUpsertRejectsQueryExpressionsAsFixedValues(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Upsert update values cannot be query expressions.');
+
+        DB::table('users')->upsert([['email' => 'foo@example.com']], 'email', ['score' => DB::raw('score + 1')]);
+    }
+
+    #[TestWith([['name' => 'Fixed', 'name'], 'name'])]
+    #[TestWith([['profile.active', 'profile->active' => true], 'profile.active'])]
+    public function testUpsertRejectsColumnsThatAreBothListedAndAssigned(array $update, string $column): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Upsert columns cannot be both listed and assigned: ' . $column);
+
+        DB::table('users')->upsert(['email' => 'foo@example.com'], 'email', $update);
     }
 
     public function testUnset()

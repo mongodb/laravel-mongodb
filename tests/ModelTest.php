@@ -6,6 +6,7 @@ namespace MongoDB\Laravel\Tests;
 
 use Carbon\Carbon;
 use DateTime;
+use DateTimeImmutable;
 use Generator;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -242,6 +243,28 @@ class ModelTest extends TestCase
         $this->assertSame(1, $result);
         $this->assertSame(2, User::count());
         $this->assertSame('bar3', User::where('email', 'foo')->first()->name);
+    }
+
+    public function testUpsertWithKeyedUpdatedAt(): void
+    {
+        $createdAt = Carbon::parse('2024-12-01 00:00:00 UTC');
+        Carbon::setTestNow($createdAt);
+        $updatedAt = new DateTimeImmutable('2024-12-02 00:00:00 UTC');
+        $values = [['email' => 'foo@example.com', 'name' => 'Original']];
+
+        self::assertSame(1, User::upsert($values, ['email'], ['name', 'updated_at' => $updatedAt]));
+        $user = User::sole();
+        self::assertEquals($createdAt, $user->updated_at);
+
+        Carbon::setTestNow('2024-12-04 00:00:00 UTC');
+        $updatedAt = $updatedAt->modify('+1 day');
+        $values[0]['name'] = 'Changed';
+        self::assertSame(1, User::upsert($values, ['email'], ['name', 'updated_at' => $updatedAt]));
+
+        $user->refresh();
+        self::assertEquals($updatedAt, $user->updated_at);
+        self::assertSame('Changed', $user->name);
+        self::assertEquals($createdAt, $user->created_at);
     }
 
     public function testManualStringId(): void

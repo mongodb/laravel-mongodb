@@ -45,6 +45,40 @@ class Grammar extends BaseGrammar
      */
     public function prepareFieldsForQuery(array $values, bool $root = true): array
     {
+        return $this->prepareFieldValues(
+            $this->prepareFieldNamesForQuery($values, $root),
+            fn (array $embedded): array => $this->prepareFieldsForQuery($embedded, false),
+        );
+    }
+
+    /** @internal Prepare keyed upsert values. Only assignments allow arrow notation. */
+    public function prepareFieldsForUpsert(array $values, array $literalFields): array
+    {
+        return $this->prepareUpsertFieldValues($this->prepareFieldNamesForQuery($values, true, false, $literalFields));
+    }
+
+    private function prepareUpsertFieldValues(array $values): array
+    {
+        return $this->prepareFieldValues($values, $this->prepareUpsertFieldValues(...));
+    }
+
+    private function prepareFieldValues(array $values, callable $prepareEmbedded): array
+    {
+        foreach ($values as &$value) {
+            if (is_array($value)) {
+                $value = $prepareEmbedded($value);
+            } elseif ($value instanceof DateTimeInterface) {
+                $value = new UTCDateTime($value);
+            } elseif ($value instanceof stdClass) {
+                $value = (object) $prepareEmbedded(get_object_vars($value));
+            }
+        }
+
+        return $values;
+    }
+
+    private function prepareFieldNamesForQuery(array $values, bool $root, bool $aliasId = true, array $literalFields = []): array
+    {
         $prepared = [];
         $renamed  = [];
         $seen     = [];
@@ -55,7 +89,7 @@ class Grammar extends BaseGrammar
                 continue;
             }
 
-            $newKey = $this->prepareFieldKey($key, $value, $values, $seen, $root);
+            $newKey = isset($literalFields[$key]) ? $key : $this->prepareFieldKey($key, $value, $values, $seen, $root, $aliasId);
 
             $seen[$newKey] = $value;
 
@@ -67,29 +101,12 @@ class Grammar extends BaseGrammar
             $renamed[$newKey] = $value;
         }
 
-        $prepared += $renamed;
-
-        foreach ($prepared as &$value) {
-            if (is_array($value)) {
-                $value = $this->prepareFieldsForQuery($value, false);
-            } elseif ($value instanceof DateTimeInterface) {
-                $value = new UTCDateTime($value);
-            } elseif ($value instanceof stdClass) {
-                $value = $this->prepareFieldsForQuery(
-                    get_object_vars($value),
-                    false,
-                );
-
-                $value = (object) $value;
-            }
-        }
-
-        return $prepared;
+        return $prepared + $renamed;
     }
 
-    private function prepareFieldKey(string $key, mixed $value, array $values, array $seen, bool $root): string
+    private function prepareFieldKey(string $key, mixed $value, array $values, array $seen, bool $root, bool $aliasId): string
     {
-        if ($key === 'id' && ($root || $this->connection->getRenameEmbeddedIdField())) {
+        if ($aliasId && $key === 'id' && ($root || $this->connection->getRenameEmbeddedIdField())) {
             return $this->aliasedFieldKey($key, '_id', $value, $values, $seen);
         }
 
@@ -97,7 +114,7 @@ class Grammar extends BaseGrammar
             $key = $this->aliasedFieldKey($key, str_replace('->', '.', $key), $value, $values, $seen);
         }
 
-        if (str_ends_with($key, '.id') && $this->connection->getRenameEmbeddedIdField()) {
+        if ($aliasId && str_ends_with($key, '.id') && $this->connection->getRenameEmbeddedIdField()) {
             return $this->aliasedFieldKey($key, substr($key, 0, -3) . '._id', $value, $values, $seen);
         }
 

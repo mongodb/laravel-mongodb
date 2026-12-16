@@ -14,6 +14,7 @@ use MongoDB\Laravel\Tests\Models\EncryptedCasting;
 use MongoDB\Laravel\Tests\Models\EncryptedEmbedded;
 use MongoDB\Laravel\Tests\Models\EncryptedUser;
 use MongoDB\Laravel\Tests\Models\Patient;
+use MongoDB\Model\BSONDocument;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 
@@ -123,6 +124,39 @@ final class QueryableEncryptionTest extends TestCase
         $this->assertInstanceOf(Binary::class, $raw['phone']);
         $this->assertIsString($raw['password']);
         $this->assertArrayHasKey('__safeContent__', (array) $raw);
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testKeyedUpsertWithEncryptedFields(bool $hasLocalMap): void
+    {
+        $this->getConnection('mongodb')->getSchemaBuilder()->createEncrypted('patients');
+
+        if (! $hasLocalMap) {
+            $options = $this->encryptionOptions([]);
+            unset($options['encryptedFieldsMap']);
+            config(['database.connections.mongodb.driver_options.autoEncryption' => $options]);
+            $this->app->make('db')->purge('mongodb');
+        }
+
+        $query = $this->getConnection('mongodb')->table('patients');
+        $values = [['record_number' => 1, 'ssn' => '123-456-7890', 'details.0.city' => 'Ghent']];
+        $update = ['ssn' => '987-654-3210'];
+
+        self::assertSame(1, $query->upsert($values, 'record_number', $update));
+        self::assertSame('123-456-7890', $query->sole()->ssn);
+        $inserted = $this->plainConnection()->getCollection('patients')->findOne();
+        self::assertInstanceOf(Binary::class, $inserted['ssn']);
+        self::assertInstanceOf(BSONDocument::class, $inserted['details']);
+        self::assertSame('Ghent', $inserted['details'][0]['city']);
+
+        self::assertSame(1, $query->upsert($values, 'record_number', $update));
+        self::assertSame('987-654-3210', $query->sole()->ssn);
+        self::assertInstanceOf(Binary::class, $this->plainConnection()->getCollection('patients')->findOne()['ssn']);
+
+        $selector = ['_id' => $inserted['_id'], 'ssn' => '987-654-3210'];
+        self::assertSame(1, $query->upsert($selector, ['_id', 'ssn'], ['verified' => true]));
+        self::assertTrue($query->sole()->verified);
     }
 
     /**
