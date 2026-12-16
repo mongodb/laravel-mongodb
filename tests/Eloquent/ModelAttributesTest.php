@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace MongoDB\Laravel\Tests\Eloquent;
 
 use Illuminate\Database\Eloquent\Model as EloquentModel;
+use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 use MongoDB\Laravel\Connection as MongoDBConnection;
 use MongoDB\Laravel\Tests\Models\AttributedAuthor;
 use MongoDB\Laravel\Tests\Models\AttributedDeclaredKeyTypeDocument;
@@ -13,6 +15,7 @@ use MongoDB\Laravel\Tests\Models\AttributedDocument;
 use MongoDB\Laravel\Tests\Models\AttributedDocumentFactory;
 use MongoDB\Laravel\Tests\Models\AttributedGuardedDocument;
 use MongoDB\Laravel\Tests\Models\AttributedIntegerKeyDocument;
+use MongoDB\Laravel\Tests\Models\AttributedNoKeyDocument;
 use MongoDB\Laravel\Tests\Models\AttributedTraitDocument;
 use MongoDB\Laravel\Tests\Models\AttributedUnguardedDocument;
 use MongoDB\Laravel\Tests\Models\AttributedVisibleDocument;
@@ -21,6 +24,7 @@ use MongoDB\Laravel\Tests\TestCase;
 use function get_debug_type;
 use function method_exists;
 use function sleep;
+use function version_compare;
 
 final class ModelAttributesTest extends TestCase
 {
@@ -187,6 +191,18 @@ final class ModelAttributesTest extends TestCase
         $check = AttributedIntegerKeyDocument::find(12345);
         $this->assertInstanceOf(AttributedIntegerKeyDocument::class, $check);
         $this->assertSame('int', get_debug_type($check->getKey()));
+    }
+
+    public function testTableAttributeKeyFalseIsRejected(): void
+    {
+        if (version_compare(Application::VERSION, '13.39.0', '<')) {
+            $this->markTestSkipped('#[Table(key: false)] is supported from Laravel 13.39');
+        }
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('MongoDB always has an _id');
+
+        new AttributedNoKeyDocument();
     }
 
     public function testConnectionAttributeResolvesTheConnection(): void
