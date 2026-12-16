@@ -10,12 +10,13 @@ use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Event;
 use RuntimeException;
 
+use function bin2hex;
 use function file_put_contents;
 use function is_file;
 use function mkdir;
+use function random_bytes;
 use function rmdir;
 use function sys_get_temp_dir;
-use function uniqid;
 use function unlink;
 use function version_compare;
 
@@ -27,7 +28,7 @@ class MigrationEventTest extends TestCase
     {
         parent::setUp();
 
-        $this->migrationPath = sys_get_temp_dir() . '/laravel-mongodb-migrations-' . uniqid('', false);
+        $this->migrationPath = sys_get_temp_dir() . '/laravel-mongodb-migrations-' . bin2hex(random_bytes(8));
         mkdir($this->migrationPath, 0o777, true);
     }
 
