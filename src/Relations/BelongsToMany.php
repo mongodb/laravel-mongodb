@@ -37,6 +37,8 @@ use function is_numeric;
  */
 class BelongsToMany extends EloquentBelongsToMany
 {
+    use ReportsIgnoredPivotWheres;
+
     private ?array $foreignConstraint = null;
 
     /**

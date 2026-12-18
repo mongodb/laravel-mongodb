@@ -60,6 +60,25 @@ $post->comments->where('approved', true);
 
 `Comment` / `Author` extend `MongoDB\Laravel\Eloquent\Model` but are never persisted standalone.
 
+## Many-to-many pivot data
+
+A `belongsToMany` or `morphToMany` relation stores only the related ids, in an array on each side. There is no pivot record, so pivot attributes are ignored and `wherePivot*()` matches no document. Both are deprecated and will throw in 6.0.
+
+Keep the attributes in a model of its own that references both sides, or embed them in the side you read most:
+
+```php
+class User extends Model
+{
+    public function memberships(): EmbedsMany
+    {
+        // Each embedded membership holds the `client_id` and the `price`.
+        return $this->embedsMany(Membership::class);
+    }
+}
+
+$user->memberships->where('price', '>', 100);
+```
+
 ## Relations through a third model
 
 `hasOneThrough` and `hasManyThrough` work as they do on SQL, including `withTrashedParents()` and relation

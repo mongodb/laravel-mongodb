@@ -36,6 +36,8 @@ use function is_numeric;
  */
 class MorphToMany extends EloquentMorphToMany
 {
+    use ReportsIgnoredPivotWheres;
+
     #[Override]
     public function getRelationExistenceQuery(Builder $query, Builder $parentQuery, $columns = ['*'])
     {
