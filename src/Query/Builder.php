@@ -223,6 +223,8 @@ class Builder extends BaseBuilder
      * @param  array $columns
      *
      * @return $this
+     *
+     * @psalm-taint-sink nosql $columns
      */
     public function project($columns)
     {
@@ -1057,7 +1059,10 @@ class Builder extends BaseBuilder
         };
     }
 
-    /** @inheritdoc */
+    /**
+     * @inheritdoc
+     * @psalm-taint-sink nosql $values
+     */
     #[Override]
     public function update(array $values, array $options = [])
     {
@@ -1074,7 +1079,10 @@ class Builder extends BaseBuilder
         return $this->performUpdate($values, $options);
     }
 
-    /** @inheritdoc */
+    /**
+     * @inheritdoc
+     * @psalm-taint-sink nosql $values
+     */
     #[Override]
     public function upsert(array $values, $uniqueBy, $update = null): int
     {
@@ -1147,6 +1155,8 @@ class Builder extends BaseBuilder
      * @param array $options
      *
      * @inheritdoc
+     *
+     * @psalm-taint-sink nosql $columns
      */
     #[Override]
     public function incrementEach(array $columns, array $extra = [], array $options = [])
@@ -1344,6 +1354,7 @@ class Builder extends BaseBuilder
      *
      * @return ($value is Closure ? T : ($value is null ? \MongoDB\Collection : Expression))
      *
+     * @psalm-taint-sink nosql $value
      * @template T
      */
     #[Override]
@@ -1371,6 +1382,9 @@ class Builder extends BaseBuilder
      * @param  bool         $unique
      *
      * @return int
+     *
+     * @psalm-taint-sink nosql $column
+     * @psalm-taint-sink nosql $value
      */
     public function push($column, $value = null, $unique = false)
     {
@@ -1402,6 +1416,9 @@ class Builder extends BaseBuilder
      * @param  mixed        $value
      *
      * @return int
+     *
+     * @psalm-taint-sink nosql $column
+     * @psalm-taint-sink nosql $value
      */
     public function pull($column, $value = null)
     {
@@ -1573,6 +1590,10 @@ class Builder extends BaseBuilder
      * @param  string               $boolean
      *
      * @return $this
+     *
+     * @psalm-taint-sink nosql $column
+     * @psalm-taint-sink nosql $operator
+     * @psalm-taint-sink nosql $value
      */
     #[Override]
     public function where($column, $operator = null, $value = null, $boolean = 'and')
@@ -2080,6 +2101,8 @@ class Builder extends BaseBuilder
      * @see https://www.mongodb.com/docs/atlas/atlas-search/aggregation-stages/search/
      *
      * @return Collection<object|array>
+     *
+     * @psalm-taint-sink nosql $operator
      */
     public function search(
         SearchOperatorInterface|array $operator,
@@ -2119,6 +2142,8 @@ class Builder extends BaseBuilder
      * @see https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-stage/
      *
      * @return Collection<object|array>
+     *
+     * @psalm-taint-sink nosql $filter
      */
     public function vectorSearch(
         string $index,

@@ -697,6 +697,8 @@ trait DocumentModel
      * @param  mixed  $values
      *
      * @return mixed
+     *
+     * @psalm-taint-sink nosql $values
      */
     public function pull($column, $values)
     {

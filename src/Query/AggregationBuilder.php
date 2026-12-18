@@ -33,6 +33,8 @@ class AggregationBuilder
     /**
      * Add a stage without using the builder. Necessary if the stage is built
      * outside the builder, or it is not yet supported by the library.
+     *
+     * @psalm-taint-sink nosql $value
      */
     public function addRawStage(string $operator, mixed $value): static
     {
