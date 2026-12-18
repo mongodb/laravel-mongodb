@@ -15,6 +15,8 @@ use Override;
  */
 class MorphOne extends EloquentMorphOne
 {
+    use ResolvesOneOfMany;
+
     #[Override]
     protected function whereInMethod(Model $model, $key)
     {

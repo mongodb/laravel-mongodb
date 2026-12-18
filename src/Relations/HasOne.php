@@ -16,6 +16,8 @@ use Override;
  */
 class HasOne extends EloquentHasOne
 {
+    use ResolvesOneOfMany;
+
     /**
      * Get the key for comparing against the parent key in "has" query.
      *

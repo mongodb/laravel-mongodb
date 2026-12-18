@@ -60,6 +60,25 @@ $post->comments->where('approved', true);
 
 `Comment` / `Author` extend `MongoDB\Laravel\Eloquent\Model` but are never persisted standalone.
 
+## One of many
+
+`latestOfMany()`, `oldestOfMany()` and `ofMany()` work on `hasOne` and `morphOne`.
+
+```php
+public function topRole(): HasOne
+{
+    return $this->hasOne(Role::class)->ofMany(['level' => 'max']);
+}
+```
+
+The sort runs on the server. Index the foreign key, then the sorted columns, with `_id` as the tie-breaker:
+
+```php
+$collection->index(['user_id' => 1, 'level' => -1, '_id' => -1]);
+```
+
+`whereHas()` reads the candidate documents and scans the collection. That index does not narrow the scan.
+
 ## Relations through a third model
 
 `hasOneThrough` and `hasManyThrough` work as they do on SQL, including `withTrashedParents()` and relation
@@ -84,8 +103,8 @@ Both hops must be stored in the same database; a through or related model on ano
 `LogicException`. The far parent is only read for its key, so an SQL model can declare a relation through a
 MongoDB chain.
 
-One-of-many is not supported: `ofMany()` and `latestOfMany()` select a single related document with a join, so
-both throw a `LogicException` rather than return the wrong document.
+A through relation does not support one-of-many: `ofMany()` and `latestOfMany()` throw a `LogicException`
+rather than return the wrong document.
 
 ## Cross-database relationships (MongoDB ↔ SQL)
 
