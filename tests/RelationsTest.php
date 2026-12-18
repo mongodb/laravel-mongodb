@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\UniqueConstraintViolationException;
 use InvalidArgumentException;
 use Mockery;
 use MongoDB\BSON\ObjectId;
@@ -31,6 +32,7 @@ use MongoDB\Laravel\Tests\Models\Scoped;
 use MongoDB\Laravel\Tests\Models\Skill;
 use MongoDB\Laravel\Tests\Models\Soft;
 use MongoDB\Laravel\Tests\Models\SqlUser;
+use MongoDB\Laravel\Tests\Models\Studio;
 use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -61,6 +63,7 @@ class RelationsTest extends TestCase
         Label::truncate();
         Skill::truncate();
         Soft::truncate();
+        Studio::truncate();
 
         parent::tearDown();
     }
@@ -100,6 +103,83 @@ class RelationsTest extends TestCase
         self::assertNotNull($first->deleted_at);
         self::assertEquals([$second->id], $user->softs->pluck('id')->toArray());
         self::assertEquals([$first->id, $second->id], $user->softsWithTrashed->pluck('id')->toArray());
+    }
+
+    #[DataProvider('provideCreateOrFindRelatedDocumentCases')]
+    public function testCreateOrFindRelatedDocument(string $relationType, bool $uniqueIndex, bool $trashed): void
+    {
+        $studio = Studio::create();
+        $user = User::create(['studio_id' => $studio->id]);
+        $relation = match ($relationType) {
+            'hasMany' => $user->softs(),
+            'hasManyThrough' => $studio->hasManyThrough(Soft::class, User::class),
+            'belongsToMany' => $user->belongsToMany(Soft::class),
+        };
+
+        $collection = (new Soft())->getConnection()->getCollection('soft');
+        $index = $uniqueIndex ? $collection->createIndex(['title' => 1], ['unique' => true]) : null;
+
+        try {
+            $existing = $user->softs()->create(['title' => 'Original']);
+            if ($relation instanceof BelongsToMany) {
+                $relation->attach($existing);
+            }
+
+            $attributes = $uniqueIndex ? ['title' => $existing->title] : ['id' => $existing->id];
+            $values = ['user_id' => $user->id, 'description' => 'Only used when creating'];
+
+            if ($trashed) {
+                $existing->delete();
+                $result = $relation->createOrRestore($attributes, $values);
+            } else {
+                $result = $relation->createOrFirst($attributes, $values);
+            }
+
+            self::assertTrue($result->is($existing));
+            self::assertFalse($result->wasRecentlyCreated);
+            self::assertNull($result->description);
+            self::assertFalse($result->fresh()->trashed());
+            self::assertSame(1, Soft::withTrashed()->count());
+            self::assertSame($existing->id, (clone $relation)->withoutTrashed()->firstOrFail()->id);
+        } finally {
+            if ($index !== null) {
+                $collection->dropIndex($index);
+            }
+        }
+    }
+
+    public static function provideCreateOrFindRelatedDocumentCases(): iterable
+    {
+        foreach (['hasMany', 'hasManyThrough', 'belongsToMany'] as $relation) {
+            yield $relation . ' createOrFirst by id' => [$relation, false, false];
+            yield $relation . ' createOrFirst by unique title' => [$relation, true, false];
+            yield $relation . ' createOrRestore by id' => [$relation, false, true];
+            yield $relation . ' createOrRestore by unique title' => [$relation, true, true];
+        }
+    }
+
+    public function testCreateOrRestoreByNonUniqueAttributeCreatesANewDocument(): void
+    {
+        $user = User::create();
+        $existing = $user->softs()->create(['title' => 'Original']);
+        $existing->delete();
+
+        $result = $user->softs()->createOrRestore(['title' => $existing->title], ['user_id' => $user->id]);
+
+        self::assertFalse($result->is($existing));
+        self::assertTrue($result->wasRecentlyCreated);
+        self::assertTrue($existing->fresh()->trashed());
+        self::assertSame(2, $user->softs()->withTrashed()->count());
+    }
+
+    public function testCreateOrFirstRethrowsConflictOutsideTheRelation(): void
+    {
+        $existing = User::create()->softs()->create(['title' => 'Original']);
+        $user = User::create();
+
+        $this->expectException(UniqueConstraintViolationException::class);
+
+        $user->softs()->createOrFirst(['id' => $existing->id]);
     }
 
     public function testBelongsTo(): void

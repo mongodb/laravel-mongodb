@@ -11,6 +11,7 @@ use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -19,6 +20,7 @@ use MongoDB\BSON\Binary;
 use MongoDB\BSON\ObjectID;
 use MongoDB\BSON\UTCDateTime;
 use MongoDB\Collection;
+use MongoDB\Driver\Exception\BulkWriteException;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Eloquent\Model;
 use MongoDB\Laravel\Tests\Models\Book;
@@ -157,6 +159,20 @@ class ModelTest extends TestCase
         $this->assertInstanceOf(NonIncrementing::class, $check);
         $this->assertSame('12345', $check->id);
         $this->assertEquals('John Doe', $check->name);
+    }
+
+    public function testDuplicateInsertWithNonIncrementingId(): void
+    {
+        $attributes = ['id' => '12345', 'name' => 'John Doe'];
+        NonIncrementing::create($attributes);
+
+        try {
+            NonIncrementing::create($attributes);
+            self::fail('Expected a unique constraint violation');
+        } catch (UniqueConstraintViolationException $e) {
+            self::assertInstanceOf(BulkWriteException::class, $e->getPrevious());
+            self::assertSame(11000, $e->getCode());
+        }
     }
 
     public function testUpdate(): void
