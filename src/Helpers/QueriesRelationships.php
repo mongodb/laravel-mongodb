@@ -338,13 +338,13 @@ trait QueriesRelationships
         $connection = $query->getConnection();
         assert($connection instanceof Connection, 'Unexpected connection type of the embedded relation, expecting ' . Connection::class);
 
-        if ($connection->getRenameEmbeddedIdField()) {
-            return static fn (array $where) => $where;
-        }
+        $convertsId = ! $connection->getRenameEmbeddedIdField();
 
-        return static fn (array $where) => $where['column'] === 'id'
-            ? self::withConvertedKey($where)
-            : $where;
+        return static function (array $where) use ($query, $convertsId): array {
+            $where = $query->convertKeyCastValues($where);
+
+            return $convertsId && $where['column'] === 'id' ? self::withConvertedKey($where) : $where;
+        };
     }
 
     /**
