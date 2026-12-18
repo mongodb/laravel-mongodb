@@ -92,6 +92,14 @@ User::query()->where('active', true)->dump();
 dd(User::query()->where('active', true)->toMql());
 ```
 
+Use `explain()` to get the server's query plan.
+
+The verbosity mode is set to `allPlansExecution`; MongoDB does not guarantee any specific output format from the explain command.
+
+```php
+$plan = User::query()->where('active', true)->explain()->first();
+```
+
 ## Random sampling
 
 ```php

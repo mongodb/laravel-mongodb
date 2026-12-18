@@ -328,7 +328,7 @@ final class RelationLookup
     }
 
     /**
-     * Supports the Filament bridge.
+     * Translates unsupported UUID key errors from relationship lookups during query execution and explain().
      *
      * @internal
      */

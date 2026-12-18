@@ -24,6 +24,7 @@ use MongoDB\BSON\Regex;
 use MongoDB\BSON\Serializable;
 use MongoDB\BSON\Type;
 use MongoDB\BSON\UTCDateTime;
+use MongoDB\Builder\BuilderEncoder;
 use MongoDB\Builder\Search;
 use MongoDB\Builder\Stage\FluentFactoryTrait;
 use MongoDB\Builder\Type\QueryInterface;
@@ -34,6 +35,10 @@ use MongoDB\Driver\Exception\ServerException;
 use MongoDB\Driver\ReadPreference;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Helpers\RelationLookup;
+use MongoDB\Operation\Aggregate;
+use MongoDB\Operation\Distinct;
+use MongoDB\Operation\Explain;
+use MongoDB\Operation\Find;
 use Override;
 use ReflectionMethod;
 use RuntimeException;
@@ -43,9 +48,11 @@ use TypeError;
 
 use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
 use function array_is_list;
 use function array_key_exists;
 use function array_key_first;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -423,6 +430,48 @@ class Builder extends BaseBuilder
         $command = $this->compileCommand();
 
         return $pipeline === null ? $command : $pipeline->applyTo($command);
+    }
+
+    /**
+     * Return the MongoDB execution plan as a single document in a collection.
+     *
+     * MongoDB does not guarantee any specific output format from the explain command.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    #[Override]
+    public function explain(): Collection
+    {
+        $command = $this->toMql();
+        $method = array_key_first($command);
+        $arguments = $command[$method];
+        $options = $arguments[array_key_last($arguments)];
+        $options['readConcern'] ??= $this->collection->getReadConcern();
+        $database = $this->collection->getDatabaseName();
+        $collection = $this->collection->getCollectionName();
+
+        $operation = match ($method) {
+            'find' => new Find($database, $collection, $arguments[0], $options),
+            'aggregate' => new Aggregate(
+                $database,
+                $collection,
+                array_map((new BuilderEncoder())->encodeIfSupported(...), $arguments[0]),
+                $options,
+            ),
+            'distinct' => new Distinct($database, $collection, $arguments[0], $arguments[1], $options),
+            default => throw new LogicException(sprintf('Explain is not supported for a [%s] query.', $method)),
+        };
+
+        try {
+            $plan = $this->collection->explain($operation, array_intersect_key($options, ['readPreference' => true, 'session' => true]) + [
+                'verbosity' => Explain::VERBOSITY_ALL_PLANS,
+                'typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array'],
+            ]);
+        } catch (ServerException $exception) {
+            throw RelationLookup::explainFailure($exception);
+        }
+
+        return new Collection([(array) $plan]);
     }
 
     /**
