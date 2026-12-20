@@ -24,6 +24,7 @@ use MongoDB\Laravel\Tests\TestCase;
 use RuntimeException;
 use stdClass;
 
+use function array_column;
 use function collect;
 use function is_string;
 use function json_encode;
@@ -371,6 +372,24 @@ final class MongoBatchRepositoryTest extends TestCase
             $finishedAtMs,
             'The cancelled_at and finished_at timestamps should be identical.',
         );
+    }
+
+    /** @see MongoBatchRepository::get() */
+    public function testGetReturnsBatchInstancesLatestFirst(): void
+    {
+        $queue = m::mock(Factory::class);
+        $first = $this->createTestBatch($queue);
+        $second = $this->createTestBatch($queue);
+
+        $connection = DB::connection('mongodb');
+        $this->assertInstanceOf(Connection::class, $connection);
+        $repository = new MongoBatchRepository(new BatchFactory($queue), $connection, 'job_batches');
+
+        $batches = $repository->get();
+
+        $this->assertContainsOnlyInstancesOf(Batch::class, $batches);
+        $this->assertSame([$second->id, $first->id], array_column($batches, 'id'));
+        $this->assertSame([$first->id], array_column($repository->get(50, $second->id), 'id'));
     }
 
     /** @see BusBatchTest::createTestBatch() */
