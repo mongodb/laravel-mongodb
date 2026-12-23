@@ -1711,7 +1711,8 @@ class Builder extends BaseBuilder
         // Replace like or not like with a Regex instance.
         if (in_array($operator, ['like', 'not like'])) {
             $regex = $this->likePatternToRegex($value);
-            $flags = $where['caseSensitive'] ?? false ? '' : 'i';
+            // The "s" flag lets the wildcards match line breaks, as in SQL.
+            $flags = $where['caseSensitive'] ?? false ? 's' : 'is';
             $value = new Regex('^' . $regex . '$', $flags);
 
             // For inverse like operations, we can just use the $not operator with the Regex

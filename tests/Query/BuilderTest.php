@@ -960,93 +960,93 @@ class BuilderTest extends TestCase
         ];
 
         yield 'where like' => [
-            ['find' => [['name' => new Regex('^acme$', 'i')], []]],
+            ['find' => [['name' => new Regex('^acme$', 'is')], []]],
             fn (Builder $builder) => $builder->where('name', 'like', 'acme'),
         ];
 
         yield 'where ilike' => [ // Alias for like
-            ['find' => [['name' => new Regex('^acme$', 'i')], []]],
+            ['find' => [['name' => new Regex('^acme$', 'is')], []]],
             fn (Builder $builder) => $builder->where('name', 'ilike', 'acme'),
         ];
 
         yield 'where like escape' => [
-            ['find' => [['name' => new Regex('^\^ac\.me\$$', 'i')], []]],
+            ['find' => [['name' => new Regex('^\^ac\.me\$$', 'is')], []]],
             fn (Builder $builder) => $builder->where('name', 'like', '^ac.me$'),
         ];
 
         yield 'where like unescaped \% \_' => [
-            ['find' => [['name' => new Regex('^a%cm_e$', 'i')], []]],
+            ['find' => [['name' => new Regex('^a%cm_e$', 'is')], []]],
             fn (Builder $builder) => $builder->where('name', 'like', 'a\%cm\_e'),
         ];
 
         yield 'where like %' => [
-            ['find' => [['name' => new Regex('^.*ac.*me.*$', 'i')], []]],
+            ['find' => [['name' => new Regex('^.*ac.*me.*$', 'is')], []]],
             fn (Builder $builder) => $builder->where('name', 'like', '%ac%%me%'),
         ];
 
         yield 'where like _' => [
-            ['find' => [['name' => new Regex('^.ac..me.$', 'i')], []]],
+            ['find' => [['name' => new Regex('^.ac..me.$', 'is')], []]],
             fn (Builder $builder) => $builder->where('name', 'like', '_ac__me_'),
         ];
 
         yield 'whereLike' => [
-            ['find' => [['name' => new Regex('^1$', 'i')], []]],
+            ['find' => [['name' => new Regex('^1$', 'is')], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '1'),
             'whereLike',
         ];
 
         yield 'whereLike case not sensitive' => [
-            ['find' => [['name' => new Regex('^1$', 'i')], []]],
+            ['find' => [['name' => new Regex('^1$', 'is')], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '1', false),
             'whereLike',
         ];
 
         yield 'whereLike case sensitive' => [
-            ['find' => [['name' => new Regex('^1$', '')], []]],
+            ['find' => [['name' => new Regex('^1$', 's')], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '1', true),
             'whereLike',
         ];
 
         yield 'whereNotLike' => [
-            ['find' => [['name' => ['$not' => new Regex('^1$', 'i')]], []]],
+            ['find' => [['name' => ['$not' => new Regex('^1$', 'is')]], []]],
             fn (Builder $builder) => $builder
                 ->whereNotLike('name', '1'),
             'whereNotLike',
         ];
 
         yield 'whereNotLike case not sensitive' => [
-            ['find' => [['name' => ['$not' => new Regex('^1$', 'i')]], []]],
+            ['find' => [['name' => ['$not' => new Regex('^1$', 'is')]], []]],
             fn (Builder $builder) => $builder
                 ->whereNotLike('name', '1', false),
             'whereNotLike',
         ];
 
         yield 'whereNotLike case sensitive' => [
-            ['find' => [['name' => ['$not' => new Regex('^1$', '')]], []]],
+            ['find' => [['name' => ['$not' => new Regex('^1$', 's')]], []]],
             fn (Builder $builder) => $builder
                 ->whereNotLike('name', '1', true),
             'whereNotLike',
         ];
 
         yield 'filament search contains' => [
-            ['find' => [['name' => new Regex('^.*search.*$', 'i')], []]],
+            ['find' => [['name' => new Regex('^.*search.*$', 'is')], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '%search%', false, 'and', false),
             'whereLike',
         ];
 
         yield 'filament search contains with or' => [
-            ['find' => [['$or' => [['active' => true], ['name' => new Regex('^.*search.*$', 'i')]]], []]],
+            ['find' => [['$or' => [['active' => true], ['name' => new Regex('^.*search.*$', 'is')]]], []]],
             fn (Builder $builder) => $builder
                 ->where('active', true)->whereLike('name', '%search%', false, 'or', false),
             'whereLike',
         ];
 
         yield 'filament search across columns' => [
-            ['find' => [['$or' => [['name' => new Regex('^.*search.*$', 'i')], ['email' => new Regex('^.*search.*$', 'i')]]], []]],
+            ['find' => [['$or' => [['name' => new Regex('^.*search.*$', 'is')], ['email' => new Regex('^.*search.*$', 'is')]]], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '%search%', false, 'or', false)
                 ->whereLike('email', '%search%', false, 'or', false),
@@ -1054,21 +1054,21 @@ class BuilderTest extends TestCase
         ];
 
         yield 'filament search inverse' => [
-            ['find' => [['name' => ['$not' => new Regex('^.*search.*$', 'i')]], []]],
+            ['find' => [['name' => ['$not' => new Regex('^.*search.*$', 'is')]], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '%search%', false, 'and', true),
             'whereLike',
         ];
 
         yield 'filament search inverse with or' => [
-            ['find' => [['$or' => [['active' => true], ['name' => ['$not' => new Regex('^.*search.*$', 'i')]]]], []]],
+            ['find' => [['$or' => [['active' => true], ['name' => ['$not' => new Regex('^.*search.*$', 'is')]]]], []]],
             fn (Builder $builder) => $builder
                 ->where('active', true)->whereLike('name', '%search%', false, 'or', true),
             'whereLike',
         ];
 
         yield 'filament search escaped wildcards' => [
-            ['find' => [['name' => new Regex('^.*café\\!_100%\\[draft\\]\\\\path\\\\%\\\\_wow\\!\\!.*$', 'i')], []]],
+            ['find' => [['name' => new Regex('^.*café\\!_100%\\[draft\\]\\\\path\\\\%\\\\_wow\\!\\!.*$', 'is')], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '%café!\\_100\\%[draft]\\\\path\\\\\\%\\\\\\_wow!!%', false, 'and', false),
             'whereLike',
@@ -1076,7 +1076,7 @@ class BuilderTest extends TestCase
 
         // The appended wildcard follows an escaped backslash: it is a wildcard, not a literal %
         yield 'filament search ending with a backslash' => [
-            ['find' => [['name' => new Regex('^.*C\\:\\\\folder\\\\.*$', 'i')], []]],
+            ['find' => [['name' => new Regex('^.*C\\:\\\\folder\\\\.*$', 'is')], []]],
             fn (Builder $builder) => $builder
                 ->whereLike('name', '%C:\\\\folder\\\\%', false, 'and', false),
             'whereLike',
@@ -1590,8 +1590,8 @@ class BuilderTest extends TestCase
                 'find' => [
                     [
                         '$and' => [
-                            ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
-                            ['email' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
+                            ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
+                            ['email' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
                         ],
                     ],
                     [], // options
@@ -1627,11 +1627,11 @@ class BuilderTest extends TestCase
                 'find' => [
                     [
                         '$or' => [
-                            ['first_name' => new Regex('^.*John.*$', 'i')],
+                            ['first_name' => new Regex('^.*John.*$', 'is')],
                             [
                                 '$and' => [
-                                    ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
-                                    ['email' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
+                                    ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
+                                    ['email' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
                                 ],
                             ],
                         ],
@@ -1665,8 +1665,8 @@ class BuilderTest extends TestCase
                 'find' => [
                     [
                         '$or' => [
-                            ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
-                            ['email' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
+                            ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
+                            ['email' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
                         ],
                     ],
                     [], // options
@@ -1702,11 +1702,11 @@ class BuilderTest extends TestCase
                 'find' => [
                     [
                         '$or' => [
-                            ['first_name' => new Regex('^.*John.*$', 'i')],
+                            ['first_name' => new Regex('^.*John.*$', 'is')],
                             [
                                 '$or' => [
-                                    ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
-                                    ['email' => ['$not' => new Regex('^.*Doe.*$', 'i')]],
+                                    ['last_name' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
+                                    ['email' => ['$not' => new Regex('^.*Doe.*$', 'is')]],
                                 ],
                             ],
                         ],
