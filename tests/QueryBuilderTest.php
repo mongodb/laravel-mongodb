@@ -647,6 +647,35 @@ class QueryBuilderTest extends TestCase
         $this->assertEquals(1, DB::table('users')->count());
     }
 
+    #[TestWith(['exists', true])]
+    #[TestWith(['doesntExist', false])]
+    public function testExistsDoesNotModifyTheQuery(string $method, bool $expected): void
+    {
+        DB::table('users')->insert([
+            ['name' => 'Jane Doe', 'age' => 20],
+            ['name' => 'John Doe', 'age' => 25],
+        ]);
+
+        $query = DB::table('users')->where('age', '>=', 20)->orderBy('age');
+
+        $this->assertSame($expected, $query->{$method}());
+        $this->assertSame(['Jane Doe', 'John Doe'], $query->get()->pluck('name')->all());
+    }
+
+    public function testDeleteAfterExistsDeletesAllMatchingDocuments(): void
+    {
+        DB::table('users')->insert([
+            ['name' => 'Jane Doe', 'age' => 20],
+            ['name' => 'John Doe', 'age' => 25],
+        ]);
+
+        $query = DB::table('users')->where('age', '>=', 20);
+
+        $this->assertTrue($query->exists());
+        $this->assertSame(2, $query->delete());
+        $this->assertSame(0, DB::table('users')->count());
+    }
+
     public static function provideReadOperationsRestrictedByBeforeQuery(): array
     {
         return [
