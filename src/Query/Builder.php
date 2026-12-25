@@ -621,7 +621,7 @@ class Builder extends BaseBuilder
         // Distinct query
         if ($this->distinct) {
             // Return distinct results directly
-            $column = $columns[0] ?? '_id';
+            $column = (string) array_key_first($this->grammar->prepareFieldsForQuery([$columns[0] ?? '_id' => true]));
 
             $options = $this->inheritConnectionOptions($this->options);
 
