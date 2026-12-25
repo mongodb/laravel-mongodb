@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel\Tests;
 
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use MongoDB\BSON\ObjectId;
 use MongoDB\Driver\Exception\BulkWriteException;
+use MongoDB\Driver\Exception\CommandException;
 use MongoDB\Driver\Server;
+use MongoDB\Driver\WriteConcern;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Eloquent\Model;
 use MongoDB\Laravel\Tests\Models\User;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 
 use function assert;
@@ -415,6 +420,160 @@ class TransactionTest extends TestCase
         $this->assertSame(24, $check->age);
     }
 
+    public function testTransactionThrowsWhenCommitIsAborted(): void
+    {
+        $committed = false;
+        $exception = null;
+
+        try {
+            DB::transaction(function () use (&$committed): string {
+                User::create(['name' => 'klinson']);
+                DB::afterCommit(function () use (&$committed): void {
+                    $committed = true;
+                });
+                $this->abortTransactionOnServer();
+
+                return 'saved';
+            });
+        } catch (RuntimeException $exception) {
+        }
+
+        $this->assertNotNull($exception, 'Expected exception during transaction');
+        $this->assertStringContainsString('aborted by the server on commit', $exception->getMessage());
+        $this->assertSame(0, User::count());
+        $this->assertFalse($committed);
+        $this->assertSame(0, DB::transactionLevel());
+    }
+
+    public function testTransactionStateIsResetWhenCommitFails(): void
+    {
+        $committed = [];
+        $rolledBack = 0;
+        Event::listen(TransactionRolledBack::class, function () use (&$rolledBack): void {
+            $rolledBack++;
+        });
+
+        try {
+            // No replica set has enough members for this write concern
+            DB::transaction(function () use (&$committed): void {
+                User::create(['name' => 'klinson']);
+                DB::afterCommit(function () use (&$committed): void {
+                    $committed[] = 'failed';
+                });
+            }, 1, ['writeConcern' => new WriteConcern(50)]);
+
+            $this->fail('Expected exception during transaction');
+        } catch (CommandException) {
+            $this->assertSame(0, DB::transactionLevel());
+        }
+
+        // The server saves the changes before it reports the write concern error
+        $this->assertSame(1, User::count());
+        $this->assertSame(0, $rolledBack);
+
+        DB::transaction(function () use (&$committed): void {
+            DB::afterCommit(function () use (&$committed): void {
+                $committed[] = 'successful';
+            });
+        });
+
+        $this->assertSame(['successful'], $committed);
+    }
+
+    #[TestWith(['callback'])]
+    #[TestWith(['commit'])]
+    public function testAfterCommitCallbacksOfAbortedAttemptAreDiscarded(string $failure): void
+    {
+        User::create(['name' => 'klinson', 'age' => 20]);
+
+        $attempt = 0;
+        $committed = [];
+        $rolledBack = 0;
+        Event::listen(TransactionRolledBack::class, function () use (&$rolledBack): void {
+            $rolledBack++;
+        });
+
+        DB::transaction(function () use ($failure, &$attempt, &$committed): void {
+            $current = ++$attempt;
+            User::create(['name' => 'alcaeus']);
+            DB::afterCommit(function () use ($current, &$committed): void {
+                $committed[] = $current;
+            });
+
+            if ($current > 1) {
+                return;
+            }
+
+            if ($failure === 'commit') {
+                $this->abortTransactionOnServer();
+
+                return;
+            }
+
+            // Update the user outside of the session, to create a write conflict
+            DB::getCollection('users')->updateOne(['name' => 'klinson'], ['$inc' => ['age' => 2]]);
+            User::where(['name' => 'klinson'])->update(['age' => 21]);
+        }, 2);
+
+        $this->assertSame(2, $attempt);
+        $this->assertSame(1, User::where('name', 'alcaeus')->count());
+        $this->assertSame([2], $committed);
+        $this->assertSame(1, $rolledBack);
+    }
+
+    #[TestWith(['mongodb'])]
+    #[TestWith(['sqlite'])]
+    public function testAfterCommitCallbacksAreDiscardedWhenCallbackThrows(string $name): void
+    {
+        $connection = DB::connection($name);
+        $committed = [];
+
+        try {
+            $connection->transaction(function () use ($connection, &$committed): void {
+                $connection->afterCommit(function () use (&$committed): void {
+                    $committed[] = 'failed';
+                });
+
+                throw new RuntimeException('Payment failed');
+            });
+
+            $this->fail('Expected exception during transaction');
+        } catch (RuntimeException $exception) {
+            $this->assertSame('Payment failed', $exception->getMessage());
+        }
+
+        $this->assertSame(0, $connection->transactionLevel());
+
+        $connection->transaction(function () use ($connection, &$committed): void {
+            $connection->afterCommit(function () use (&$committed): void {
+                $committed[] = 'successful';
+            });
+        });
+
+        $this->assertSame(['successful'], $committed);
+    }
+
+    public function testNestedTransactionFailureKeepsManualTransaction(): void
+    {
+        DB::beginTransaction();
+        User::create(['name' => 'klinson']);
+
+        try {
+            DB::transaction(function (): void {
+            });
+
+            $this->fail('Expected exception during transaction');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('Transaction already in progress', $exception->getMessage());
+        }
+
+        $this->assertSame(1, DB::transactionLevel());
+
+        DB::commit();
+
+        $this->assertSame(1, User::count());
+    }
+
     public function testTransactionReturnsCallbackResult(): void
     {
         $result = DB::transaction(function (): User {
@@ -462,6 +621,12 @@ class TransactionTest extends TestCase
         $this->expectExceptionMessage('There is no active session.');
 
         DB::rollback();
+    }
+
+    /** Aborts the active transaction from another session, as the server does when it expires */
+    private function abortTransactionOnServer(): void
+    {
+        DB::getDatabase('admin')->command(['killSessions' => [DB::getSession()->getLogicalSessionId()]]);
     }
 
     private function getPrimaryServerType(): int
