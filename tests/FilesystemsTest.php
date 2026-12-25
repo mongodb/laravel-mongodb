@@ -78,6 +78,15 @@ class FilesystemsTest extends TestCase
         $this->assertEquals($value, $disk->get($filename), 'File saved');
     }
 
+    public function testDiskResolvedAfterDisconnect()
+    {
+        $this->app['db']->connection('mongodb')->disconnect();
+        $this->app['config']->set('filesystems.disks.gridfs', ['driver' => 'gridfs', 'connection' => 'mongodb']);
+
+        Storage::disk('gridfs')->put('disconnect.txt', 'content');
+        $this->assertSame('content', Storage::disk('gridfs')->get('disconnect.txt'));
+    }
+
     public static function provideInvalidOptions(): Generator
     {
         yield 'not-mongodb-connection' => [

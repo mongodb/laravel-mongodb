@@ -33,6 +33,8 @@ trait ManagesTransactions
 
     private function getSessionOrCreate(): Session
     {
+        $this->reconnectIfMissingConnection();
+
         if ($this->session === null) {
             $this->session = $this->getClient()->startSession();
         }

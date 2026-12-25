@@ -106,6 +106,9 @@ class ConnectionAutoEncryptionTest extends TestCase
         ]));
 
         $this->assertInstanceOf(ClientEncryption::class, $connection->getClientEncryption());
+
+        $connection->disconnect();
+        $this->assertInstanceOf(ClientEncryption::class, $connection->getClientEncryption());
     }
 
     public function testGetClientEncryptionThrowsWhenNotConfigured(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel\Tests;
 
+use Closure;
 use Generator;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
@@ -20,6 +21,7 @@ use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Query\Builder;
 use MongoDB\Laravel\Schema\Builder as SchemaBuilder;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use ReflectionProperty;
 
 use function env;
@@ -469,6 +471,83 @@ class ConnectionTest extends TestCase
         $database->selectCollection('items')->findOne();
 
         $this->assertCount(1, $queries);
+    }
+
+    #[DataProvider('provideOperations')]
+    public function testReconnectAfterDisconnect(Closure $operation)
+    {
+        $connection = DB::connection('mongodb');
+        $expected = $operation($connection);
+
+        $connection->disconnect();
+        $this->assertNull($connection->getClient());
+
+        $this->assertSame($expected, $operation($connection));
+        $this->assertInstanceOf(Client::class, $connection->getClient());
+    }
+
+    public static function provideOperations(): Generator
+    {
+        yield 'getCollection' => [static fn (Connection $connection) => $connection->getCollection('items')->getNamespace()];
+        yield 'getDatabase' => [static fn (Connection $connection) => $connection->getDatabase()->getDatabaseName()];
+        yield 'getDatabase with a name' => [static fn (Connection $connection) => $connection->getDatabase('other')->getDatabaseName()];
+        yield 'ping' => [static fn (Connection $connection) => $connection->ping()];
+        yield 'supportsRelationLookup' => [static fn (Connection $connection) => $connection->supportsRelationLookup()];
+        yield 'transaction' => [static fn (Connection $connection) => $connection->transaction(static fn () => 'result')];
+
+        yield 'query log of a database command' => [
+            static function (Connection $connection) {
+                $connection->flushQueryLog();
+                $connection->enableQueryLog();
+                $connection->command(['ping' => 1]);
+
+                return $connection->getRawQueryLog()[0]['raw_query'] ?? null;
+            },
+        ];
+    }
+
+    public function testDisconnectDiscardsTheTransaction()
+    {
+        $connection = DB::connection('mongodb');
+        $connection->table('items')->truncate();
+        $connection->beginTransaction();
+        $connection->table('items')->insert(['name' => 'discarded']);
+
+        $connection->disconnect();
+        $this->assertSame(0, $connection->transactionLevel());
+
+        $connection->transaction(static fn () => $connection->table('items')->insert(['name' => 'committed']));
+        $this->assertSame(['committed'], $connection->table('items')->pluck('name')->all());
+
+        $connection->table('items')->truncate();
+    }
+
+    #[TestWith([false, 'rollBack'])]
+    #[TestWith([false, 'commit'])]
+    #[TestWith([true, 'rollBack'])]
+    public function testEndTransactionAfterDisconnect(bool $reconnect, string $method)
+    {
+        $connection = DB::connection('mongodb');
+        $connection->beginTransaction();
+        $connection->disconnect();
+
+        if ($reconnect) {
+            $this->assertSame(0, $connection->table('items')->count());
+        }
+
+        // The RefreshDatabase trait does this at the end of each test.
+        $connection->$method();
+        $this->assertSame(0, $connection->transactionLevel());
+        $this->assertFalse($connection->getSession()->isInTransaction());
+    }
+
+    public function testReconnectKeepsTheDatabaseSetWithSetDatabase()
+    {
+        $connection = DB::connection('mongodb');
+        $connection->setDatabase($connection->getDatabase('other'));
+        $connection->disconnect();
+
+        $this->assertSame('other', $connection->getDatabase()->getDatabaseName());
     }
 
     public function testQueryEventsAreDispatchedForADatabaseCommand()
