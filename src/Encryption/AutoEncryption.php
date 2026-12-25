@@ -267,7 +267,10 @@ final class AutoEncryption
     /** @throws InvalidArgumentException */
     public function getClientEncryption(): ClientEncryption
     {
-        return $this->connection()->getClient()->createClientEncryption($this->clientEncryptionOptions());
+        $connection = $this->connection();
+        $connection->reconnectIfMissingConnection();
+
+        return $connection->getClient()->createClientEncryption($this->clientEncryptionOptions());
     }
 
     /** @return array<string, mixed> */
