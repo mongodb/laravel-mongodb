@@ -225,6 +225,19 @@ class WithAggregateTest extends TestCase
         self::assertSame(1, $label->clients_count);
     }
 
+    public function testWithCountMorphedByManyOnSeveralModels(): void
+    {
+        Label::create(['name' => 'blue']);
+        Label::create(['name' => 'green'])->users()->create(['name' => 'Alice']);
+        $label = Label::create(['name' => 'red']);
+        $label->users()->create(['name' => 'Bob']);
+        $label->users()->create(['name' => 'Carol']);
+
+        $labels = Label::withCount('users')->orderBy('name')->get();
+
+        self::assertSame([0, 1, 2], $labels->pluck('users_count')->all());
+    }
+
     public function testWithAggregateEmbedsMany(): void
     {
         $user = User::create(['name' => 'Alice']);
