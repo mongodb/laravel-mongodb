@@ -63,13 +63,22 @@ class MorphToMany extends EloquentMorphToMany
     public function addEagerConstraints(array $models)
     {
         // To load relation's data, we act normally on MorphToMany relation,
-        // But on MorphedByMany relation, we collect related ids from pivot column
-        // and add to a whereIn condition
+        // But on MorphedByMany relation, we collect related ids from the pivot column
+        // of all the models and add to a whereIn condition. SQL models have no pivot
+        // column, their keys are stored in the related documents.
         if ($this->getInverse()) {
-            $ids = $this->getKeys($models, $this->table);
-            $ids = $this->extractIds($ids[0] ?? []);
-            QueryBuilder::assertKeyIsNotOperator($ids);
-            $this->query->whereIn($this->relatedKey, $ids);
+            if (\MongoDB\Laravel\Eloquent\Model::isDocumentModel($this->parent)) {
+                $ids = $this->extractIds(Arr::flatten($this->getKeys($models, $this->table), 1));
+
+                QueryBuilder::assertKeyIsNotOperator($ids);
+                $this->query->whereIn($this->relatedKey, $ids);
+            } else {
+                // A null key would match the documents without the foreign key field.
+                $ids = Arr::whereNotNull($this->getKeys($models, $this->parentKey));
+
+                QueryBuilder::assertKeyIsNotOperator($ids);
+                $this->query->whereIn($this->foreignPivotKey, $ids);
+            }
         } else {
             parent::addEagerConstraints($models);
 

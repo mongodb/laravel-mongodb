@@ -1248,6 +1248,33 @@ class RelationsTest extends TestCase
         $this->assertEquals(3, $check->clients->count());
     }
 
+    public function testMorphedByManyEagerLoadingSeveralModels(): void
+    {
+        $user1 = User::query()->create(['name' => 'Abel Tesfaye']);
+        $user2 = User::query()->create(['name' => 'Austin Richard Post']);
+
+        Label::query()->create(['name' => 'label 1']);
+        $label2 = Label::query()->create(['name' => 'label 2']);
+        $label3 = Label::query()->create(['name' => 'label 3']);
+
+        $label2->users()->attach($user1);
+        $label3->users()->attach($user1);
+        $label3->users()->attach($user2);
+
+        $expected = [
+            'label 1' => [],
+            'label 2' => ['Abel Tesfaye'],
+            'label 3' => ['Abel Tesfaye', 'Austin Richard Post'],
+        ];
+        $userNames = fn (Label $label) => $label->users->pluck('name')->sort()->values()->all();
+
+        $labels = Label::query()->with('users')->orderBy('name')->get();
+        $this->assertSame($expected, $labels->keyBy('name')->map($userNames)->all());
+
+        $labels = Label::query()->orderByDesc('name')->get()->load('users');
+        $this->assertEquals($expected, $labels->keyBy('name')->map($userNames)->all());
+    }
+
     public function testMorphedByManyHasQuery(): void
     {
         $user = User::query()->create(['name' => 'Austin Richard Post']);

@@ -599,4 +599,35 @@ class HybridRelationsTest extends TestCase
         $check = SqlUser::query()->find($user->id);
         $this->assertEquals(1, $check->experiences->count());
     }
+
+    public function testHybridMorphedByManyEagerLoadingSqlModels(): void
+    {
+        $user1 = SqlUser::query()->create(['name' => 'John Doe']);
+        $user2 = SqlUser::query()->create(['name' => 'Maria Doe']);
+        SqlUser::query()->create(['name' => 'Jane Doe']);
+
+        $experience1 = Experience::query()->create(['title' => 'DB expert']);
+        $experience2 = Experience::query()->create(['title' => 'MongoDB']);
+
+        $user1->experiences()->attach($experience1);
+        $user2->experiences()->attach($experience1);
+        $user2->experiences()->attach($experience2);
+
+        $users = SqlUser::query()->with('experiences')->orderBy('id')->get();
+
+        $this->assertSame([
+            'John Doe' => ['DB expert'],
+            'Maria Doe' => ['DB expert', 'MongoDB'],
+            'Jane Doe' => [],
+        ], $users->keyBy('name')->map(fn (SqlUser $user) => $user->experiences->pluck('title')->sort()->values()->all())->all());
+    }
+
+    public function testHybridMorphedByManyEagerLoadingUnsavedSqlModel(): void
+    {
+        Experience::query()->create(['title' => 'DB expert']);
+
+        $user = new SqlUser(['name' => 'John Doe']);
+
+        $this->assertCount(0, $user->load('experiences')->experiences);
+    }
 }
