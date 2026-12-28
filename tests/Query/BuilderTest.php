@@ -1448,6 +1448,11 @@ class BuilderTest extends TestCase
             fn (Builder $builder) => $builder->distinct('foo'),
         ];
 
+        yield 'distinct on the id alias' => [
+            ['distinct' => ['_id', [], []]],
+            fn (Builder $builder) => $builder->distinct('id'),
+        ];
+
         yield 'select distinct' => [
             ['distinct' => ['foo', [], []]],
             fn (Builder $builder) => $builder->select('foo', 'bar')
