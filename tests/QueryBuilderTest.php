@@ -632,6 +632,24 @@ class QueryBuilderTest extends TestCase
         $this->assertSame(1, DB::table('users')->where('name', 'John')->value('age'));
     }
 
+    #[TestWith(['increment', ['age', 2]])]
+    #[TestWith(['incrementEach', [['age' => 2]]])]
+    #[TestWith(['multiply', ['age', 3]])]
+    public function testArithmeticUpdatesKeepTheSessionOfTheQueryOptions(string $method, array $arguments): void
+    {
+        DB::table('users')->insert(['name' => 'John', 'age' => 1]);
+        $session = DB::getMongoClient()->startSession();
+
+        DB::beginTransaction();
+        try {
+            DB::table('users')->options(['session' => $session])->where('name', 'John')->$method(...$arguments);
+        } finally {
+            DB::rollBack();
+        }
+
+        $this->assertSame(3, DB::table('users')->where('name', 'John')->value('age'));
+    }
+
     public static function provideReadOperationsRestrictedByBeforeQuery(): array
     {
         return [

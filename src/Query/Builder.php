@@ -1078,8 +1078,6 @@ class Builder extends BaseBuilder
             $query->orWhereNotNull($column);
         });
 
-        $options = $this->inheritConnectionOptions($options);
-
         return $this->performUpdate($query, $options);
     }
 
@@ -1110,8 +1108,6 @@ class Builder extends BaseBuilder
                 '$add' => [$amount, ['$ifNull' => ['$' . $column, 0]]],
             ];
         }
-
-        $options = $this->inheritConnectionOptions($options);
 
         return $this->performUpdate([$stage], $options);
     }
@@ -1158,8 +1154,6 @@ class Builder extends BaseBuilder
 
             $query->whereNotNull($column);
         });
-
-        $options = $this->inheritConnectionOptions($options);
 
         return $this->performUpdate($query, $options);
     }
