@@ -1138,6 +1138,44 @@ class QueryBuilderTest extends TestCase
         $this->assertEquals([25], $age);
     }
 
+    public function testPluckDoesNotMutateQueryColumns(): void
+    {
+        DB::table('users')->insert([
+            ['name' => 'Jane Doe', 'age' => 20],
+            ['name' => 'John Doe', 'age' => 25],
+        ]);
+
+        $query = DB::table('users')->where('age', '>', 0)->orderBy('age');
+        $this->assertSame(['Jane Doe', 'John Doe'], $query->pluck('name')->all());
+        $this->assertSame([20, 25], $query->pluck('age')->all());
+        $this->assertSame(20, $query->get()->first()->age ?? null);
+
+        $eloquent = User::where('age', '>', 0)->orderBy('age');
+        $this->assertSame(['Jane Doe', 'John Doe'], $eloquent->pluck('name')->all());
+        $this->assertSame([20, 25], $eloquent->pluck('age')->all());
+        $this->assertSame(20, $eloquent->get()->first()->age);
+    }
+
+    public function testGetAndCursorWithColumnsDoNotMutateQueryColumns(): void
+    {
+        DB::table('users')->insert([
+            ['name' => 'Jane Doe', 'age' => 20],
+            ['name' => 'John Doe', 'age' => 25],
+        ]);
+
+        $query = DB::table('users')->where('age', '>', 0)->orderBy('age');
+        $this->assertSame('Jane Doe', $query->get(['name'])->first()->name);
+        $this->assertSame(20, $query->get()->first()->age ?? null);
+
+        $cursorQuery = DB::table('users')->where('age', '>', 0)->orderBy('age');
+        $this->assertSame('Jane Doe', $cursorQuery->cursor(['name'])->first()->name);
+        $this->assertSame(20, $cursorQuery->get()->first()->age ?? null);
+
+        $selected = DB::table('users')->select('name')->orderBy('age');
+        $this->assertSame('Jane Doe', $selected->get()->first()->name);
+        $this->assertSame(['name'], $selected->columns);
+    }
+
     public function testPluckObjectId()
     {
         $id = new ObjectId();

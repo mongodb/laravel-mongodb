@@ -676,10 +676,14 @@ class Builder extends BaseBuilder
      */
     public function getFresh($columns = [], $returnLazy = false)
     {
+        $selectedColumns = $this->columns;
+
         try {
             return $this->runFreshSelect($columns, $returnLazy);
         } catch (ServerException $exception) {
             throw RelationLookup::explainFailure($exception);
+        } finally {
+            $this->columns = $selectedColumns;
         }
     }
 
