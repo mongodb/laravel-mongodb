@@ -1164,8 +1164,6 @@ class Builder extends BaseBuilder
             $query->orWhereNotNull($column);
         });
 
-        $options = $this->inheritConnectionOptions($options);
-
         return $this->performUpdate($query, $options);
     }
 
@@ -1196,8 +1194,6 @@ class Builder extends BaseBuilder
                 '$add' => [$amount, ['$ifNull' => ['$' . $column, 0]]],
             ];
         }
-
-        $options = $this->inheritConnectionOptions($options);
 
         return $this->performUpdate([$stage], $options);
     }
@@ -1244,8 +1240,6 @@ class Builder extends BaseBuilder
 
             $query->whereNotNull($column);
         });
-
-        $options = $this->inheritConnectionOptions($options);
 
         return $this->performUpdate($query, $options);
     }
@@ -1310,7 +1304,7 @@ class Builder extends BaseBuilder
         $wheres = $this->compileWheres();
         $this->assertWritable();
         $wheres = $this->grammar->prepareFieldsForQuery($wheres);
-        $options = $this->inheritConnectionOptions();
+        $options = $this->inheritConnectionOptions($this->options);
 
         /**
          * Ignore the limit if it is set to more than 1, as it is not supported by the deleteMany method.
@@ -1515,7 +1509,7 @@ class Builder extends BaseBuilder
 
         $update = $this->grammar->prepareFieldsForQuery($update);
 
-        $options = $this->inheritConnectionOptions($options);
+        $options = $this->inheritConnectionOptions(array_replace($this->options, $options));
 
         $wheres = $this->compileWheres();
         $this->assertWritable();
