@@ -63,6 +63,22 @@ protected $casts = [
 ];
 ```
 
+### Query by the string a model exposes
+
+`where()` converts a string to a BSON type only for `_id`. Cast a column with `AsObjectId` or `AsBinaryUuid` to convert its `where()` values too, for example the `commentable_id` of a polymorphic relation:
+
+```php
+use MongoDB\Laravel\Eloquent\Casts\AsBinaryUuid;
+use MongoDB\Laravel\Eloquent\Casts\AsObjectId;
+
+protected $casts = [
+    'commentable_id' => AsObjectId::class,
+    'device_token'   => AsBinaryUuid::class,
+];
+```
+
+The plain `ObjectId` and `BinaryUuid` casts never convert query values. Laravel's own guidance is to never cast a primary key, because of pivot models in SQL. That reasoning does not apply to MongoDB documents, so casting `id` with `AsBinaryUuid` is the supported way to declare a Binary UUID key. A model that does so also gets `find()`, `whereKey()` and `where('id', ...)` converting any 16-byte string to a Binary UUID key, printable or not.
+
 ## Extending a non-MongoDB base class
 
 ```php
