@@ -839,7 +839,10 @@ class Builder extends BaseBuilder
     #[Override]
     public function exists()
     {
-        return $this->first(['id']) !== null;
+        $this->applyBeforeQueryCallbacks();
+
+        // first() sets the limit and the columns of the query it runs on
+        return $this->clone()->first(['id']) !== null;
     }
 
     /** @inheritdoc */
