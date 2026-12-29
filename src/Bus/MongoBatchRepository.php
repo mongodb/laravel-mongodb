@@ -20,6 +20,7 @@ use MongoDB\Laravel\Connection;
 use MongoDB\Operation\FindOneAndUpdate;
 use Override;
 
+use function array_map;
 use function is_string;
 use function serialize;
 use function unserialize;
@@ -47,7 +48,7 @@ class MongoBatchRepository extends DatabaseBatchRepository implements PrunableBa
             $before = new ObjectId($before);
         }
 
-        return $this->collection->find(
+        $batches = $this->collection->find(
             $before ? ['_id' => ['$lt' => $before]] : [],
             [
                 'limit' => $limit,
@@ -55,6 +56,8 @@ class MongoBatchRepository extends DatabaseBatchRepository implements PrunableBa
                 'typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array'],
             ],
         )->toArray();
+
+        return array_map($this->toBatch(...), $batches);
     }
 
     #[Override]
