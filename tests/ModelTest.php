@@ -11,6 +11,8 @@ use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Database\Eloquent\MassAssignmentException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Database\LazyLoadingViolationException;
+use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -51,6 +53,7 @@ use function sleep;
 use function sort;
 use function strlen;
 use function time;
+use function version_compare;
 
 use const DATE_ATOM;
 
@@ -1291,6 +1294,82 @@ class ModelTest extends TestCase
         $this->assertInstanceOf(User::class, $check);
         $this->assertEquals($user->id, $check->id);
         $this->assertSame(30, $check->age);
+    }
+
+    public function testIncrementOrCreateKeepsExtraAttributes(): void
+    {
+        if (version_compare(Application::VERSION, '13.35.0', '<')) {
+            $this->markTestSkipped('incrementOrCreate() applies the extra attributes on creation from Laravel 13.35');
+        }
+
+        $name = 'Jane Counter';
+
+        $user = User::incrementOrCreate(['name' => $name], 'count', 1, 1, ['age' => 30]);
+        $this->assertInstanceOf(User::class, $user);
+        $this->assertTrue($user->wasRecentlyCreated);
+        $this->assertSame(1, $user->count);
+        $this->assertSame(30, $user->age);
+
+        $user = User::incrementOrCreate(['name' => $name], 'count', 1, 1, ['age' => 35]);
+        $this->assertFalse($user->wasRecentlyCreated);
+        $this->assertSame(2, $user->count);
+        $this->assertSame(35, $user->age);
+
+        $check = User::where('name', $name)->first();
+        $this->assertInstanceOf(User::class, $check);
+        $this->assertSame(2, $check->count);
+        $this->assertSame(35, $check->age);
+    }
+
+    public function testPreventLazyLoadingAppliesToCursor(): void
+    {
+        if (version_compare(Application::VERSION, '13.41.0', '<')) {
+            $this->markTestSkipped('cursor() respects preventLazyLoading() from Laravel 13.41');
+        }
+
+        $user = User::create(['name' => 'John Doe']);
+        Item::create(['type' => 'knife', 'user_id' => $user->id]);
+
+        Model::preventLazyLoading();
+
+        try {
+            $fetched = User::cursor()->first();
+            $this->assertInstanceOf(User::class, $fetched);
+
+            $this->expectException(LazyLoadingViolationException::class);
+            $fetched->items;
+        } finally {
+            Model::preventLazyLoading(false);
+        }
+    }
+
+    public function testMassAssignmentNormalizesGuardedMutator(): void
+    {
+        if (
+            version_compare(Application::VERSION, '12.76.0', '<')
+            || (version_compare(Application::VERSION, '13.0.0', '>=') && version_compare(Application::VERSION, '13.35.0', '<'))
+        ) {
+            $this->markTestSkipped('Mass assignment guards are normalized by Laravel 12.76 and 13.35');
+        }
+
+        $model = new class extends Model
+        {
+            protected $keyType = 'string';
+            protected $connection = 'mongodb';
+            protected $table = 'guarded_mutator';
+            protected $guarded = ['is_admin'];
+
+            public function setIsAdminAttribute($value)
+            {
+                $this->attributes['is_admin'] = $value;
+            }
+        };
+
+        // The mutator makes the guarded field writable through a spelling
+        // variation of its name. The guard must still reject it.
+        $model->fill(['is-admin' => true]);
+
+        $this->assertFalse(isset($model->is_admin));
     }
 
     public function testEnumCast(): void
