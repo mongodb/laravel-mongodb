@@ -417,6 +417,54 @@ class BuilderTest extends TestCase
                 ->whereNot('name', '<>', 'bar'),
         ];
 
+        yield 'whereNot with 2-arg operator array' => [
+            ['find' => [['$nor' => [['tags' => ['$in' => ['a']]]]], []]],
+            fn (Builder $builder) => $builder->whereNot('tags', ['$in' => ['a']]),
+        ];
+
+        yield 'whereNot = with operator array is wrapped in $eq' => [
+            ['find' => [['$nor' => [['tags' => ['$eq' => ['$in' => ['a']]]]]], []]],
+            fn (Builder $builder) => $builder->whereNot('tags', '=', ['$in' => ['a']]),
+        ];
+
+        yield 'orWhereNot with 2-arg operator array' => [
+            ['find' => [['$or' => [['name' => 'foo'], ['$nor' => [['tags' => ['$in' => ['a']]]]]]], []]],
+            fn (Builder $builder) => $builder
+                ->where('name', 'foo')
+                ->orWhereNot('tags', ['$in' => ['a']]),
+        ];
+
+        yield 'whereNone with 2-arg operator array' => [
+            ['find' => [['$nor' => [['$or' => [['tags' => ['$in' => ['a']]], ['labels' => ['$in' => ['a']]]]]]], []]],
+            fn (Builder $builder) => $builder->whereNone(['tags', 'labels'], ['$in' => ['a']]),
+        ];
+
+        yield 'whereNone = with operator array is wrapped in $eq' => [
+            ['find' => [['$nor' => [['$or' => [['tags' => ['$eq' => ['$in' => ['a']]]], ['labels' => ['$eq' => ['$in' => ['a']]]]]]]], []]],
+            fn (Builder $builder) => $builder->whereNone(['tags', 'labels'], '=', ['$in' => ['a']]),
+        ];
+
+        yield 'orWhereNone with 2-arg operator array' => [
+            ['find' => [['$or' => [['name' => 'foo'], ['$nor' => [['$or' => [['tags' => ['$in' => ['a']]], ['labels' => ['$in' => ['a']]]]]]]]], []]],
+            fn (Builder $builder) => $builder
+                ->where('name', 'foo')
+                ->orWhereNone(['tags', 'labels'], ['$in' => ['a']]),
+        ];
+
+        yield 'orWhereAny with 2-arg operator array' => [
+            ['find' => [['$or' => [['name' => 'foo'], ['$or' => [['tags' => ['$in' => ['a']]], ['labels' => ['$in' => ['a']]]]]]], []]],
+            fn (Builder $builder) => $builder
+                ->where('name', 'foo')
+                ->orWhereAny(['tags', 'labels'], ['$in' => ['a']]),
+        ];
+
+        yield 'orWhereAll with 2-arg operator array' => [
+            ['find' => [['$or' => [['name' => 'foo'], ['$and' => [['tags' => ['$in' => ['a']]], ['labels' => ['$in' => ['a']]]]]]], []]],
+            fn (Builder $builder) => $builder
+                ->where('name', 'foo')
+                ->orWhereAll(['tags', 'labels'], ['$in' => ['a']]),
+        ];
+
         /** @see DatabaseQueryBuilderTest::testBasicOrWheres() */
         yield 'where orWhere' => [
             [
@@ -2515,6 +2563,18 @@ class BuilderTest extends TestCase
             InvalidArgumentException::class,
             'The value used as a document id or relation key cannot contain the MongoDB operator "$ne"',
             fn (Builder $builder) => $builder->where('id', ['$ne' => null]),
+        ];
+
+        yield 'whereNot _id with operator document' => [
+            InvalidArgumentException::class,
+            'The value used as a document id or relation key cannot contain the MongoDB operator "$ne"',
+            fn (Builder $builder) => $builder->whereNot('_id', ['$ne' => null]),
+        ];
+
+        yield 'whereNone _id with operator document' => [
+            InvalidArgumentException::class,
+            'The value used as a document id or relation key cannot contain the MongoDB operator "$ne"',
+            fn (Builder $builder) => $builder->whereNone(['_id', 'name'], ['$ne' => null]),
         ];
 
         yield 'where _id with nested operator document' => [

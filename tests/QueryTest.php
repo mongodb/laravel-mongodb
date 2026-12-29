@@ -224,6 +224,14 @@ class QueryTest extends TestCase
         $this->assertCount(6, $users);
     }
 
+    public function testColumnListHelpersApplyATwoArgumentOperatorDocument(): void
+    {
+        $this->assertCount(6, User::whereNone(['title', 'name'], ['$in' => ['admin']])->get());
+        $this->assertCount(6, User::where('age', 999)->orWhereNone(['title', 'name'], ['$in' => ['admin']])->get());
+        $this->assertCount(3, User::where('age', 999)->orWhereAny(['title', 'name'], ['$in' => ['admin']])->get());
+        $this->assertCount(1, User::where('age', 999)->orWhereAll(['title', 'name'], ['$in' => ['admin', 'John Doe']])->get());
+    }
+
     public function testOrWhere(): void
     {
         $users = User::where('age', 13)->orWhere('title', 'admin')->get();
