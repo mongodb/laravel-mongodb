@@ -152,8 +152,15 @@ trait ManagesTransactions
 
             if ($attemptsLeft < 0) {
                 $session->abortTransaction();
-                $this->handleRollbackState();
+            }
 
+            // The server aborted the previous attempt on commit. The library retries without exposing the error.
+            if ($this->transactions > 0) {
+                $this->handleRollbackState();
+                $throwable = new RuntimeException('The transaction was aborted by the server on commit, and the maximum number of attempts was reached.');
+            }
+
+            if ($attemptsLeft < 0) {
                 return;
             }
 
@@ -167,14 +174,28 @@ trait ManagesTransactions
                 $callbackResult = $callback($this);
                 $this->fireConnectionEvent('committing');
             } catch (Throwable $throwable) {
+                if ($this->transactions > 0) {
+                    $this->rollBack();
+                }
+
                 throw $throwable;
             }
         };
 
-        with_transaction($this->getSessionOrCreate(), $callbackFunction, $options);
+        try {
+            with_transaction($this->getSessionOrCreate(), $callbackFunction, $options);
+        } catch (Throwable $exception) {
+            // When the callback did not run, the active transaction is not the one of this call
+            if ($attemptsLeft < $attempts && $this->transactions > 0) {
+                // The changes can be saved even if the commit fails, so the rollback event is not fired
+                $this->transactions = 0;
+                $this->transactionsManager?->rollback($this->getName(), $this->transactions);
+            }
+
+            throw $exception;
+        }
 
         if ($attemptsLeft < 0 && $throwable) {
-            $this->handleRollbackState();
             throw $throwable;
         }
 
