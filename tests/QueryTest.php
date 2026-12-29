@@ -14,6 +14,8 @@ use MongoDB\Laravel\Tests\Models\Scoped;
 use MongoDB\Laravel\Tests\Models\User;
 use PHPUnit\Framework\Attributes\TestWith;
 
+use function array_diff;
+use function array_values;
 use function count;
 use function str;
 use function version_compare;
@@ -132,6 +134,25 @@ class QueryTest extends TestCase
 
         $users = User::where('name', 'not like', 't%')->get();
         $this->assertCount(8, $users);
+    }
+
+    #[TestWith(['%invoice%', ['Invoice', 'Multiline']])]
+    #[TestWith(['first line%', ['Multiline']])]
+    #[TestWith(['%here', ['Multiline']])]
+    #[TestWith(['first line_an invoice here', ['Multiline']])]
+    public function testLikeWildcardsMatchLineBreaks(string $pattern, array $expected): void
+    {
+        User::truncate();
+        User::create(['name' => 'Invoice', 'note' => 'an invoice']);
+        User::create(['name' => 'Multiline', 'note' => "first line\nan invoice here"]);
+        User::create(['name' => 'Other', 'note' => "first\nsecond"]);
+
+        $names = ['Invoice', 'Multiline', 'Other'];
+        $notExpected = array_values(array_diff($names, $expected));
+
+        $this->assertSame($expected, User::where('note', 'like', $pattern)->orderBy('name')->pluck('name')->all());
+        $this->assertSame($expected, User::whereLike('note', $pattern, true)->orderBy('name')->pluck('name')->all());
+        $this->assertSame($notExpected, User::where('note', 'not like', $pattern)->orderBy('name')->pluck('name')->all());
     }
 
     public function testSelect(): void
