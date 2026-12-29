@@ -1648,6 +1648,72 @@ class Builder extends BaseBuilder
         }, $boolean);
     }
 
+    /** @inheritdoc */
+    #[Override]
+    public function whereNot($column, $operator = null, $value = null, $boolean = 'and')
+    {
+        if (func_num_args() === 2 && self::hasOperatorKey($operator) && ! is_array($column)) {
+            return parent::whereNot($column, $operator, null, $boolean);
+        }
+
+        return parent::whereNot(...func_get_args());
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function orWhereNot($column, $operator = null, $value = null)
+    {
+        if (func_num_args() === 2 && self::hasOperatorKey($operator) && ! is_array($column)) {
+            return $this->whereNot($column, $operator, null, 'or');
+        }
+
+        return parent::orWhereNot(...func_get_args());
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function whereNone($columns, $operator = null, $value = null, $boolean = 'and')
+    {
+        if (func_num_args() === 2 && self::hasOperatorKey($operator)) {
+            return parent::whereNone($columns, $operator, null, $boolean);
+        }
+
+        return parent::whereNone(...func_get_args());
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function orWhereNone($columns, $operator = null, $value = null)
+    {
+        if (func_num_args() === 2 && self::hasOperatorKey($operator)) {
+            return $this->whereNone($columns, $operator, null, 'or');
+        }
+
+        return parent::orWhereNone(...func_get_args());
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function orWhereAny($columns, $operator = null, $value = null)
+    {
+        if (func_num_args() === 2 && self::hasOperatorKey($operator)) {
+            return $this->whereAny($columns, $operator, null, 'or');
+        }
+
+        return parent::orWhereAny(...func_get_args());
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function orWhereAll($columns, $operator = null, $value = null)
+    {
+        if (func_num_args() === 2 && self::hasOperatorKey($operator)) {
+            return $this->whereAll($columns, $operator, null, 'or');
+        }
+
+        return parent::orWhereAll(...func_get_args());
+    }
+
     /** Whether the column resolves to the document id after grammar aliasing. */
     private function isIdLikeField(string $column): bool
     {
