@@ -9,6 +9,8 @@ use MongoDB\Laravel\Session\MongoDbSessionHandler;
 use PHPUnit\Framework\Attributes\TestWith;
 use SessionHandlerInterface;
 
+use function iterator_to_array;
+
 class SessionTest extends TestCase
 {
     protected function tearDown(): void
@@ -67,6 +69,17 @@ class SessionTest extends TestCase
         $this->assertInstanceOf(MongoDbSessionHandler::class, $session->getHandler());
 
         $this->assertSessionCanStoreInMongoDB($session);
+    }
+
+    public function testTTLIndex(): void
+    {
+        $handler = new MongoDbSessionHandler(DB::connection('mongodb'), 'sessions', 10);
+        $handler->createTTLIndex();
+
+        $indexes = iterator_to_array(DB::connection('mongodb')->getCollection('sessions')->listIndexes(), false);
+        $this->assertCount(2, $indexes);
+        $this->assertSame(['expires_at' => 1], $indexes[1]->getKey());
+        $this->assertTrue($indexes[1]->isTtl());
     }
 
     private function assertSessionCanStoreInMongoDB(SessionManager $session): void

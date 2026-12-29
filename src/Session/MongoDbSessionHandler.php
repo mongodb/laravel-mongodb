@@ -75,7 +75,7 @@ final class MongoDbSessionHandler extends DatabaseSessionHandler
     /** Creates a TTL index that automatically deletes expired objects. */
     public function createTTLIndex(): void
     {
-        $this->collection->createIndex(
+        $this->getCollection()->createIndex(
             // UTCDateTime field that holds the expiration date
             ['expires_at' => 1],
             // Delay to remove items after expiration
