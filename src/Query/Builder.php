@@ -695,10 +695,11 @@ class Builder extends BaseBuilder
 
         $this->columns = $this->selectedFields($this->columns);
 
+        $collection = $this->getCollection();
         $command = $this->toMql();
         assert(count($command) >= 1, 'At least one method call is required to execute a query');
 
-        $result = $this->collection;
+        $result = $collection;
         foreach ($command as $method => $arguments) {
             $result = call_user_func_array([$result, $method], $arguments);
         }
@@ -778,7 +779,7 @@ class Builder extends BaseBuilder
                 throw new BadMethodCallException('Aggregation builder does not support previous query-builder instructions. Use a $match stage instead.');
             }
 
-            return new AggregationBuilder($this->collection, $this->options, $this->connection);
+            return new AggregationBuilder($this->getCollection(), $this->options, $this->connection);
         }
 
         $this->aggregate = [
@@ -970,9 +971,10 @@ class Builder extends BaseBuilder
             $values,
         );
 
+        $collection = $this->getCollection();
         $options = $this->inheritConnectionOptions();
 
-        $result = $this->collection->insertMany($values, $options);
+        $result = $collection->insertMany($values, $options);
 
         return $result->isAcknowledged();
     }
@@ -983,11 +985,12 @@ class Builder extends BaseBuilder
     {
         $this->applyBeforeQueryCallbacks();
 
+        $collection = $this->getCollection();
         $options = $this->inheritConnectionOptions();
 
         $values = $this->grammar->prepareFieldsForQuery($values);
 
-        $result = $this->collection->insertOne($values, $options);
+        $result = $collection->insertOne($values, $options);
 
         if (! $result->isAcknowledged()) {
             return null;
@@ -1031,6 +1034,7 @@ class Builder extends BaseBuilder
 
         $this->applyBeforeQueryCallbacks();
 
+        $collection = $this->getCollection();
         $options = $this->inheritConnectionOptions();
         $uniqueBy = array_fill_keys((array) $uniqueBy, 1);
 
@@ -1058,7 +1062,7 @@ class Builder extends BaseBuilder
             $bulk[] = ['updateOne' => [$filter, $operation, ['upsert' => true]]];
         }
 
-        $result = $this->collection->bulkWrite($bulk, $options);
+        $result = $collection->bulkWrite($bulk, $options);
 
         return $result->getInsertedCount() + $result->getUpsertedCount() + $result->getModifiedCount();
     }
@@ -1079,8 +1083,6 @@ class Builder extends BaseBuilder
 
             $query->orWhereNotNull($column);
         });
-
-        $options = $this->inheritConnectionOptions($options);
 
         return $this->performUpdate($query, $options);
     }
@@ -1112,8 +1114,6 @@ class Builder extends BaseBuilder
                 '$add' => [$amount, ['$ifNull' => ['$' . $column, 0]]],
             ];
         }
-
-        $options = $this->inheritConnectionOptions($options);
 
         return $this->performUpdate([$stage], $options);
     }
@@ -1160,8 +1160,6 @@ class Builder extends BaseBuilder
 
             $query->whereNotNull($column);
         });
-
-        $options = $this->inheritConnectionOptions($options);
 
         return $this->performUpdate($query, $options);
     }
@@ -1226,6 +1224,7 @@ class Builder extends BaseBuilder
         $wheres = $this->compileWheres();
         $this->assertWritable();
         $wheres = $this->grammar->prepareFieldsForQuery($wheres);
+        $collection = $this->getCollection();
         $options = $this->inheritConnectionOptions();
 
         /**
@@ -1233,9 +1232,9 @@ class Builder extends BaseBuilder
          * Required for {@see DatabaseFailedJobProvider::prune()}
          */
         if ($this->limit === 1) {
-            $result = $this->collection->deleteOne($wheres, $options);
+            $result = $collection->deleteOne($wheres, $options);
         } else {
-            $result = $this->collection->deleteMany($wheres, $options);
+            $result = $collection->deleteMany($wheres, $options);
         }
 
         if ($result->isAcknowledged()) {
@@ -1256,12 +1255,23 @@ class Builder extends BaseBuilder
         return parent::from($collection);
     }
 
+    /** Refresh the MongoDB collection from the connection so a builder survives disconnect/reconnect. */
+    private function getCollection(): \MongoDB\Collection
+    {
+        if ($this->from) {
+            $this->collection = $this->connection->getCollection($this->from);
+        }
+
+        return $this->collection;
+    }
+
     public function truncate(): bool
     {
         $this->applyBeforeQueryCallbacks();
 
+        $collection = $this->getCollection();
         $options = $this->inheritConnectionOptions();
-        $result = $this->collection->deleteMany([], $options);
+        $result = $collection->deleteMany([], $options);
 
         return $result->isAcknowledged();
     }
@@ -1293,7 +1303,7 @@ class Builder extends BaseBuilder
     {
         // Execute the closure on the mongodb collection
         if ($value instanceof Closure) {
-            return call_user_func($value, $this->collection);
+            return call_user_func($value, $this->getCollection());
         }
 
         // Create an expression for the given value
@@ -1302,7 +1312,7 @@ class Builder extends BaseBuilder
         }
 
         // Quick access to the mongodb collection
-        return $this->collection;
+        return $this->getCollection();
     }
 
     /**
@@ -1405,6 +1415,7 @@ class Builder extends BaseBuilder
         }
 
         if ($this->groups || $this->havings) {
+            $collection = $this->getCollection();
             $without = $this->unions ? ['orders', 'limit', 'offset'] : ['columns', 'orders', 'limit', 'offset'];
 
             $mql = $this->cloneWithout($without)
@@ -1414,7 +1425,7 @@ class Builder extends BaseBuilder
             // Adds the $count stage to the pipeline
             $mql['aggregate'][0][] = ['$count' => 'aggregate'];
 
-            return $this->collection->aggregate($mql['aggregate'][0], $mql['aggregate'][1])->toArray();
+            return $collection->aggregate($mql['aggregate'][0], $mql['aggregate'][1])->toArray();
         }
 
         return parent::runPaginationCountQuery($columns);
@@ -1431,6 +1442,7 @@ class Builder extends BaseBuilder
 
         $update = $this->grammar->prepareFieldsForQuery($update);
 
+        $collection = $this->getCollection();
         $options = $this->inheritConnectionOptions($options);
 
         $wheres = $this->compileWheres();
@@ -1441,8 +1453,8 @@ class Builder extends BaseBuilder
         // keep the multi-document behavior. The encrypted fields map is keyed
         // by the logical collection name, without the table prefix.
         $result = $this->connection->encryption()->isAutoEncryptionEnabled($this->from)
-            ? $this->collection->updateOne($wheres, $update, $options)
-            : $this->collection->updateMany($wheres, $update, $options);
+            ? $collection->updateOne($wheres, $update, $options)
+            : $collection->updateMany($wheres, $update, $options);
         if ($result->isAcknowledged()) {
             return $result->getModifiedCount() ?: $result->getUpsertedCount();
         }

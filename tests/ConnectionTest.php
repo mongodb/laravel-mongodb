@@ -7,6 +7,7 @@ namespace MongoDB\Laravel\Tests;
 use Closure;
 use Generator;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitting;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
@@ -16,6 +17,7 @@ use MongoDB\Collection;
 use MongoDB\Database;
 use MongoDB\Driver\Exception\BulkWriteException;
 use MongoDB\Driver\Exception\ConnectionTimeoutException;
+use MongoDB\Driver\WriteConcern;
 use MongoDB\Laravel\CommandSubscriber;
 use MongoDB\Laravel\Connection;
 use MongoDB\Laravel\Query\Builder;
@@ -24,6 +26,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use ReflectionProperty;
 
+use function array_merge;
+use function config;
 use function env;
 use function spl_object_hash;
 
@@ -544,10 +548,103 @@ class ConnectionTest extends TestCase
     public function testReconnectKeepsTheDatabaseSetWithSetDatabase()
     {
         $connection = DB::connection('mongodb');
-        $connection->setDatabase($connection->getDatabase('other'));
+        $writeConcern = new WriteConcern(WriteConcern::MAJORITY);
+        $connection->setDatabase($connection->getDatabase('other')->withOptions(['writeConcern' => $writeConcern]));
         $connection->disconnect();
 
-        $this->assertSame('other', $connection->getDatabase()->getDatabaseName());
+        $reconnected = $connection->getDatabase();
+        $this->assertSame('other', $reconnected->getDatabaseName());
+        $this->assertSame(WriteConcern::MAJORITY, $reconnected->getWriteConcern()->getW());
+
+        $otherClient = new Client(env('MONGODB_URI', 'mongodb://127.0.0.1/'));
+        $otherDb = $otherClient->getDatabase('external');
+        $connection->setDatabase($otherDb);
+        $connection->disconnect();
+
+        $this->assertSame($otherDb, $connection->getDatabase());
+
+        // setDatabase() called while disconnected still preserves an external client's Database.
+        $connection->disconnect();
+        $connection->setDatabase($otherDb);
+        $this->assertSame($otherDb, $connection->getDatabase());
+    }
+
+    public function testBuilderCreatedBeforeDisconnectUsesNewClientOnReconnect()
+    {
+        $connection = DB::connection('mongodb');
+        $connection->table('items')->truncate();
+
+        $builder = $connection->table('items');
+        $connection->disconnect();
+        $connection->enableQueryLog();
+
+        $builder->insert(['name' => 'reused']);
+
+        $this->assertNotNull($connection->getClient());
+        $this->assertCount(1, $connection->getQueryLog());
+        $this->assertSame(['reused'], $connection->table('items')->pluck('name')->all());
+
+        $connection->table('items')->truncate();
+    }
+
+    public function testBuilderIncrementEachAfterTransactionDisconnectUsesNewSession()
+    {
+        $config = config('database.connections.mongodb');
+        $config['driver_options'] = array_merge($config['driver_options'] ?? [], ['disableClientPersistence' => true]);
+        $connection = new Connection($config);
+        $connection->table('items')->truncate();
+        $connection->table('items')->insert(['name' => 'counter', 'count' => 1]);
+
+        $builder = $connection->table('items')->where('name', 'counter');
+        $connection->beginTransaction();
+        $connection->disconnect();
+
+        $this->assertSame(1, $builder->incrementEach(['count' => 2]));
+        $this->assertSame(3, $connection->table('items')->where('name', 'counter')->value('count'));
+
+        $connection->table('items')->truncate();
+    }
+
+    public function testTransactionClosureDisconnectAbortsPreDisconnectWrites()
+    {
+        $connection = DB::connection('mongodb');
+        $connection->table('items')->truncate();
+        $committingFired = false;
+        $connection->getEventDispatcher()->listen(TransactionCommitting::class, static function () use (&$committingFired) {
+            $committingFired = true;
+        });
+
+        $connection->transaction(static function () use ($connection) {
+            $connection->table('items')->insert(['name' => 'before']);
+            $connection->disconnect();
+            $connection->table('items')->insert(['name' => 'after']);
+        });
+
+        $this->assertFalse($committingFired);
+        $this->assertSame(0, $connection->transactionLevel());
+        $this->assertSame(['after'], $connection->table('items')->pluck('name')->all());
+
+        $connection->table('items')->truncate();
+    }
+
+    public function testDisconnectClearsAfterCommitCallbacksOnReconnect()
+    {
+        $connection = DB::connection('mongodb');
+        $connection->table('items')->truncate();
+        $called = false;
+
+        $connection->beginTransaction();
+        $connection->afterCommit(static function () use (&$called) {
+            $called = true;
+        });
+        $connection->disconnect();
+
+        // Trigger reconnect, then commit a new transaction.
+        $this->assertSame(0, $connection->table('items')->count());
+        $connection->beginTransaction();
+        $connection->commit();
+
+        $this->assertFalse($called);
     }
 
     public function testQueryEventsAreDispatchedForADatabaseCommand()

@@ -7,9 +7,18 @@ namespace MongoDB\Laravel\Tests\Ticket;
 use Illuminate\Support\Facades\DB;
 use MongoDB\Laravel\Tests\TestCase;
 
+use function uniqid;
+
 /** @see https://github.com/mongodb/laravel-mongodb/issues/3447 */
 class GH3447Test extends TestCase
 {
+    protected function getEnvironmentSetUp($app): void
+    {
+        parent::getEnvironmentSetUp($app);
+
+        $app['config']->set('database.connections.mongodb.database', 'gh3447_' . uniqid());
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -21,7 +30,7 @@ class GH3447Test extends TestCase
 
     protected function tearDown(): void
     {
-        DB::table('items')->truncate();
+        DB::connection('mongodb')->getDatabase()->drop();
 
         parent::tearDown();
     }

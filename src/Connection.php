@@ -15,6 +15,7 @@ use MongoDB\Driver\ClientEncryption;
 use MongoDB\Driver\Exception\AuthenticationException;
 use MongoDB\Driver\Exception\ConnectionException;
 use MongoDB\Driver\Exception\RuntimeException;
+use MongoDB\Driver\Manager;
 use MongoDB\Driver\ReadPreference;
 use MongoDB\Laravel\Concerns\ManagesTransactions;
 use MongoDB\Laravel\Encryption\AutoEncryption;
@@ -67,6 +68,10 @@ class Connection extends BaseConnection
     private ?CommandSubscriber $commandSubscriber = null;
 
     private ?AutoEncryption $autoEncryption = null;
+
+    private ?Manager $clientManager = null;
+
+    private bool $databaseFromOtherClient = false;
 
     /** @var bool Whether to rename the rename "id" into "_id" for embedded documents. */
     private bool $renameEmbeddedIdField;
@@ -281,13 +286,31 @@ class Connection extends BaseConnection
         $options = $this->config['options'] ?? [];
 
         $this->connection = $this->createConnection($this->getDsn($this->config), $this->config, $options);
+        $this->clientManager = $this->connection->getManager();
 
-        // Keep the database selected with setDatabase() when reconnecting
-        $this->db = $this->connection->getDatabase($this->db?->getDatabaseName() ?? $this->database);
+        // Keep the database selected with setDatabase() when reconnecting:
+        // leave a Database from another client untouched, and preserve options
+        // for a Database belonging to this connection's client.
+        if ($this->db === null) {
+            $this->db = $this->connection->getDatabase($this->database);
+        } elseif (! $this->databaseFromOtherClient) {
+            $this->db = $this->connection->getDatabase($this->db->getDatabaseName(), [
+                'readConcern' => $this->db->getReadConcern(),
+                'readPreference' => $this->db->getReadPreference(),
+                'typeMap' => $this->db->getTypeMap(),
+                'writeConcern' => $this->db->getWriteConcern(),
+            ]);
+        }
 
-        // A session can only be used with the client that started it. Renew it
-        // here, not in disconnect(), so that commit() and rollBack() still find one.
+        // A session can only be used with the client that started it. Abort any
+        // open transaction on the discarded session and clear Laravel's
+        // transaction record before starting a fresh session on the new client.
         if ($this->session !== null) {
+            if ($this->session->isInTransaction()) {
+                $this->session->abortTransaction();
+                $this->handleRollbackState();
+            }
+
             $this->session = $this->connection->startSession();
         }
     }
@@ -473,6 +496,7 @@ class Connection extends BaseConnection
     public function setDatabase(Database $db)
     {
         $this->db = $db;
+        $this->databaseFromOtherClient = $this->clientManager !== null && $db->getManager() !== $this->clientManager;
     }
 
     /** @inheritdoc  */
