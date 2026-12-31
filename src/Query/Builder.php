@@ -98,10 +98,8 @@ use function strlen;
 use function strtolower;
 use function substr;
 use function trait_exists;
-use function trigger_error;
 use function var_export;
 
-use const E_USER_DEPRECATED;
 use const PREG_UNMATCHED_AS_NULL;
 
 /**
@@ -2306,7 +2304,7 @@ class Builder extends BaseBuilder
     public function lock($value = true)
     {
         if ($value !== null) {
-            trigger_error('Since mongodb/laravel-mongodb:5.14, lock(), lockForUpdate() and sharedLock() are deprecated, and will throw in 6.0. MongoDB has no row locks, so they never locked anything. To protect a read followed by a write of the same document, run both in DB::transaction() with several attempts.', E_USER_DEPRECATED);
+            throw new BadMethodCallException('This method is not supported by MongoDB, which has no row locks. To protect a read followed by a write of the same document, run both in DB::transaction() with several attempts.');
         }
 
         return parent::lock($value);
