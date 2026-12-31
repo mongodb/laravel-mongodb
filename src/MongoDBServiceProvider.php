@@ -166,6 +166,7 @@ class MongoDBServiceProvider extends ServiceProvider
                         throw new InvalidArgumentException(sprintf('The database connection "%s" does not use the "mongodb" driver.', $config['connection'] ?? $app['config']['database.default']));
                     }
 
+                    $connection->reconnectIfMissingConnection();
                     $bucket = $connection->getClient()
                         ->getDatabase($config['database'] ?? $connection->getDatabaseName())
                         ->selectGridFSBucket(['bucketName' => $config['bucket'] ?? 'fs', 'disableMD5' => true]);

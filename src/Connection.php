@@ -15,6 +15,7 @@ use MongoDB\Driver\ClientEncryption;
 use MongoDB\Driver\Exception\AuthenticationException;
 use MongoDB\Driver\Exception\ConnectionException;
 use MongoDB\Driver\Exception\RuntimeException;
+use MongoDB\Driver\Manager;
 use MongoDB\Driver\ReadPreference;
 use MongoDB\Laravel\Concerns\ManagesTransactions;
 use MongoDB\Laravel\Encryption\AutoEncryption;
@@ -68,6 +69,10 @@ class Connection extends BaseConnection
 
     private ?AutoEncryption $autoEncryption = null;
 
+    private ?Manager $clientManager = null;
+
+    private bool $databaseFromOtherClient = false;
+
     /** @var bool Whether to rename the rename "id" into "_id" for embedded documents. */
     private bool $renameEmbeddedIdField;
 
@@ -81,19 +86,12 @@ class Connection extends BaseConnection
         // Build the connection string
         $dsn = $this->getDsn($config);
 
-        // You can pass options directly to the MongoDB constructor
-        $options = $config['options'] ?? [];
-
-        // Resolve these before createConnection(): the automatic encryption
+        // Resolve these before connect(): the automatic encryption
         // options key the encrypted fields map and name the alternate keys.
         $this->database = $this->getDefaultDatabaseName($dsn, $config);
         $this->tablePrefix = $config['prefix'] ?? '';
 
-        // Create the connection
-        $this->connection = $this->createConnection($dsn, $config, $options);
-
-        // Select database
-        $this->db = $this->connection->getDatabase($this->database);
+        $this->connect();
 
         $this->useDefaultPostProcessor();
 
@@ -161,6 +159,7 @@ class Connection extends BaseConnection
      */
     public function getCollection($name): Collection
     {
+        $this->reconnectIfMissingConnection();
         $this->syncCommandSubscriber();
 
         return $this->db->getCollection($this->tablePrefix . $name);
@@ -196,6 +195,7 @@ class Connection extends BaseConnection
      */
     public function getDatabase(?string $name = null): Database
     {
+        $this->reconnectIfMissingConnection();
         $this->syncCommandSubscriber();
 
         if ($name && $name !== $this->database) {
@@ -279,6 +279,51 @@ class Connection extends BaseConnection
         return $config['database'];
     }
 
+    /** Create the client and select the database. */
+    private function connect(): void
+    {
+        // You can pass options directly to the MongoDB constructor
+        $options = $this->config['options'] ?? [];
+
+        $this->connection = $this->createConnection($this->getDsn($this->config), $this->config, $options);
+        $this->clientManager = $this->connection->getManager();
+
+        // Keep the database selected with setDatabase() when reconnecting:
+        // leave a Database from another client untouched, and preserve options
+        // for a Database belonging to this connection's client.
+        if ($this->db === null) {
+            $this->db = $this->connection->getDatabase($this->database);
+        } elseif (! $this->databaseFromOtherClient) {
+            $this->db = $this->connection->getDatabase($this->db->getDatabaseName(), [
+                'readConcern' => $this->db->getReadConcern(),
+                'readPreference' => $this->db->getReadPreference(),
+                'typeMap' => $this->db->getTypeMap(),
+                'writeConcern' => $this->db->getWriteConcern(),
+            ]);
+        }
+
+        // A session can only be used with the client that started it. Abort any
+        // open transaction on the discarded session and clear Laravel's
+        // transaction record before starting a fresh session on the new client.
+        if ($this->session !== null) {
+            if ($this->session->isInTransaction()) {
+                $this->session->abortTransaction();
+                $this->handleRollbackState();
+            }
+
+            $this->session = $this->connection->startSession();
+        }
+    }
+
+    /** @inheritdoc */
+    #[Override]
+    public function reconnectIfMissingConnection()
+    {
+        if ($this->connection === null) {
+            $this->connect();
+        }
+    }
+
     /**
      * Create a new MongoDB connection.
      */
@@ -323,6 +368,7 @@ class Connection extends BaseConnection
      */
     public function ping(): void
     {
+        $this->reconnectIfMissingConnection();
         $this->getClient()->getManager()->selectServer(new ReadPreference(ReadPreference::PRIMARY_PREFERRED));
     }
 
@@ -343,6 +389,8 @@ class Connection extends BaseConnection
         $this->connection = null;
         $this->supportsRelationLookup = null;
         $this->supportsDocumentsLookup = null;
+
+        parent::disconnect();
     }
 
     /**
@@ -448,6 +496,7 @@ class Connection extends BaseConnection
     public function setDatabase(Database $db)
     {
         $this->db = $db;
+        $this->databaseFromOtherClient = $this->clientManager !== null && $db->getManager() !== $this->clientManager;
     }
 
     /** @inheritdoc  */
@@ -468,6 +517,8 @@ class Connection extends BaseConnection
      */
     public function __call($method, $parameters)
     {
+        $this->reconnectIfMissingConnection();
+
         // Methods of the database object run commands, too.
         $this->syncCommandSubscriber();
 
@@ -504,6 +555,7 @@ class Connection extends BaseConnection
 
     private function maxWireVersion(): int
     {
+        $this->reconnectIfMissingConnection();
         $server = $this->getClient()->getManager()->selectServer(new ReadPreference(ReadPreference::PRIMARY_PREFERRED));
 
         return (int) ($server->getInfo()['maxWireVersion'] ?? 0);

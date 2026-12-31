@@ -33,6 +33,8 @@ trait ManagesTransactions
 
     private function getSessionOrCreate(): Session
     {
+        $this->reconnectIfMissingConnection();
+
         if ($this->session === null) {
             $this->session = $this->getClient()->startSession();
         }
@@ -165,20 +167,26 @@ trait ManagesTransactions
             // was aborted because the number of callback attempts has been exceeded.
             try {
                 $callbackResult = $callback($this);
-                $this->fireConnectionEvent('committing');
+                if ($this->session === $session) {
+                    $this->fireConnectionEvent('committing');
+                }
             } catch (Throwable $throwable) {
                 throw $throwable;
             }
         };
 
-        with_transaction($this->getSessionOrCreate(), $callbackFunction, $options);
+        $session = $this->getSessionOrCreate();
+
+        with_transaction($session, $callbackFunction, $options);
 
         if ($attemptsLeft < 0 && $throwable) {
             $this->handleRollbackState();
             throw $throwable;
         }
 
-        $this->handleCommitState();
+        if ($this->session === $session) {
+            $this->handleCommitState();
+        }
 
         return $callbackResult;
     }
