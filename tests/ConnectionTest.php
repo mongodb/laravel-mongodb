@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel\Tests;
 
+use BadMethodCallException;
 use Generator;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Events\Dispatcher;
@@ -652,6 +653,16 @@ class ConnectionTest extends TestCase
     {
         $version = DB::connection('mongodb')->getServerVersion();
         $this->assertIsString($version);
+    }
+
+    #[TestWith(['usingReadPdo'])]
+    #[TestWith(['withoutAffectingStickiness'])]
+    public function testReadWriteSplitMethodsAreNotSupported(string $method): void
+    {
+        $this->expectException(BadMethodCallException::class);
+        $this->expectExceptionMessage('This method is not supported by MongoDB');
+
+        DB::connection('mongodb')->$method(static fn () => null);
     }
 
     public function testThreadsCount()

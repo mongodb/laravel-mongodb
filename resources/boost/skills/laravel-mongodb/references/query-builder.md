@@ -11,6 +11,16 @@
 | `whereColumn()` | unsupported | aggregation `$expr` + `$eq` |
 | `inRandomOrder()` | unsupported | aggregation `$sample` |
 | SQL `JOIN` | unsupported | aggregation `$lookup` |
+| `lock()` / `lockForUpdate()` / `lockForNoKeyUpdate()` / `sharedLock()` | unsupported | transaction with several attempts |
+
+MongoDB has no row locks. To protect a read followed by a write of the same document, run both in a transaction: a concurrent write raises a conflict, and the transaction is retried.
+
+```php
+DB::connection('mongodb')->transaction(function () use ($id): void {
+    $account = Account::find($id);
+    $account->update(['balance' => $account->balance - 10]);
+}, attempts: 5);
+```
 
 ## `distinct()` returns a Collection, not scalars
 

@@ -24,6 +24,7 @@ use MongoDB\Laravel\Query\Builder;
 use MongoDB\Laravel\Query\Grammar;
 use MongoDB\Laravel\Query\Processor;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use SortDirection;
 use stdClass;
@@ -2907,6 +2908,23 @@ class BuilderTest extends TestCase
                 $method . '() must not depend on the application timezone',
             );
         }
+    }
+
+    #[TestWith(['lock'])]
+    #[TestWith(['lockForUpdate'])]
+    #[TestWith(['lockForNoKeyUpdate'])]
+    #[TestWith(['sharedLock'])]
+    public function testLocksAreNotSupported(string $method): void
+    {
+        $this->expectException(BadMethodCallException::class);
+        $this->expectExceptionMessage('This method is not supported by MongoDB');
+
+        $this->getBuilder()->$method();
+    }
+
+    public function testRemovingALockIsAllowed(): void
+    {
+        $this->assertNull($this->getBuilder()->lock(null)->lock);
     }
 
     private function inTimezone(string $timezone, Closure $callback): mixed

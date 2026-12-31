@@ -2299,6 +2299,23 @@ class Builder extends BaseBuilder
         return parent::__call($method, $parameters);
     }
 
+    /** @inheritdoc */
+    #[Override]
+    public function lock($value = true)
+    {
+        if ($value !== null) {
+            throw new BadMethodCallException('This method is not supported by MongoDB, which has no row locks. To protect a read followed by a write of the same document, run both in DB::transaction() with several attempts.');
+        }
+
+        return parent::lock($value);
+    }
+
+    /** @internal This method is not supported by MongoDB. */
+    public function lockForNoKeyUpdate()
+    {
+        throw new BadMethodCallException('This method is not supported by MongoDB, which has no row locks. To protect a read followed by a write of the same document, run both in DB::transaction() with several attempts.');
+    }
+
     /** @internal This method is not supported by MongoDB. */
     #[Override]
     public function toSql()
