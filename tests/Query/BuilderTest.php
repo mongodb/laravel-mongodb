@@ -24,6 +24,7 @@ use MongoDB\Laravel\Query\Builder;
 use MongoDB\Laravel\Query\Grammar;
 use MongoDB\Laravel\Query\Processor;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use SortDirection;
 use stdClass;
@@ -35,8 +36,12 @@ use function date_default_timezone_get;
 use function date_default_timezone_set;
 use function method_exists;
 use function now;
+use function restore_error_handler;
+use function set_error_handler;
 use function sprintf;
 use function var_export;
+
+use const E_USER_DEPRECATED;
 
 class BuilderTest extends TestCase
 {
@@ -2907,6 +2912,49 @@ class BuilderTest extends TestCase
                 $method . '() must not depend on the application timezone',
             );
         }
+    }
+
+    #[TestWith(['lockForUpdate', []])]
+    #[TestWith(['sharedLock', []])]
+    #[TestWith(['lock', []])]
+    public function testLocksAreDeprecated(string $method, array $arguments): void
+    {
+        $deprecations = $this->collectDeprecations(fn () => $this->getBuilder()->$method(...$arguments));
+
+        $this->assertCount(1, $deprecations);
+        $this->assertStringContainsString('will throw in 6.0', $deprecations[0]);
+    }
+
+    public function testRemovingALockIsNotDeprecated(): void
+    {
+        $this->assertSame([], $this->collectDeprecations(fn () => $this->getBuilder()->lock(null)));
+    }
+
+    public function testLockForNoKeyUpdateIsNotSupported(): void
+    {
+        $this->expectException(BadMethodCallException::class);
+        $this->expectExceptionMessage('This method is not supported by MongoDB');
+
+        $this->getBuilder()->lockForNoKeyUpdate();
+    }
+
+    /** @return list<string> */
+    private function collectDeprecations(Closure $callback): array
+    {
+        $deprecations = [];
+        set_error_handler(static function (int $errno, string $message) use (&$deprecations): bool {
+            $deprecations[] = $message;
+
+            return true;
+        }, E_USER_DEPRECATED);
+
+        try {
+            $callback();
+        } finally {
+            restore_error_handler();
+        }
+
+        return $deprecations;
     }
 
     private function inTimezone(string $timezone, Closure $callback): mixed
