@@ -17,6 +17,10 @@ use MongoDB\Collection;
 use MongoDB\Database;
 use MongoDB\Driver\Exception\BulkWriteException;
 use MongoDB\Driver\Exception\ConnectionTimeoutException;
+use MongoDB\Driver\Monitoring\CommandFailedEvent;
+use MongoDB\Driver\Monitoring\CommandStartedEvent;
+use MongoDB\Driver\Monitoring\CommandSubscriber as MonitoringCommandSubscriber;
+use MongoDB\Driver\Monitoring\CommandSucceededEvent;
 use MongoDB\Driver\WriteConcern;
 use MongoDB\Laravel\CommandSubscriber;
 use MongoDB\Laravel\Connection;
@@ -26,9 +30,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use ReflectionProperty;
 
-use function array_merge;
-use function config;
 use function env;
+use function MongoDB\Driver\Monitoring\addSubscriber;
+use function MongoDB\Driver\Monitoring\removeSubscriber;
 use function spl_object_hash;
 
 class ConnectionTest extends TestCase
@@ -589,20 +593,50 @@ class ConnectionTest extends TestCase
 
     public function testBuilderIncrementEachAfterTransactionDisconnectUsesNewSession()
     {
-        $config = config('database.connections.mongodb');
-        $config['driver_options'] = array_merge($config['driver_options'] ?? [], ['disableClientPersistence' => true]);
-        $connection = new Connection($config);
+        $connection = DB::connection('mongodb');
         $connection->table('items')->truncate();
         $connection->table('items')->insert(['name' => 'counter', 'count' => 1]);
 
         $builder = $connection->table('items')->where('name', 'counter');
         $connection->beginTransaction();
+        $oldSessionId = $connection->getSession()->getLogicalSessionId();
         $connection->disconnect();
 
-        $this->assertSame(1, $builder->incrementEach(['count' => 2]));
-        $this->assertSame(3, $connection->table('items')->where('name', 'counter')->value('count'));
+        $updateLsid = null;
+        $subscriber = new class ($updateLsid) implements MonitoringCommandSubscriber {
+            public function __construct(private mixed &$updateLsid)
+            {
+            }
 
-        $connection->table('items')->truncate();
+            public function commandStarted(CommandStartedEvent $event): void
+            {
+                if ($event->getCommandName() === 'update') {
+                    $this->updateLsid = $event->getCommand()->lsid ?? null;
+                }
+            }
+
+            public function commandSucceeded(CommandSucceededEvent $event): void
+            {
+            }
+
+            public function commandFailed(CommandFailedEvent $event): void
+            {
+            }
+        };
+
+        addSubscriber($subscriber);
+        try {
+            $this->assertSame(1, $builder->incrementEach(['count' => 2]));
+            $newSession = $connection->getSession();
+            $this->assertNotNull($newSession);
+            $newSessionId = $newSession->getLogicalSessionId();
+            $this->assertNotEquals($oldSessionId, $newSessionId);
+            $this->assertEquals($newSessionId, $updateLsid);
+            $this->assertSame(3, $connection->table('items')->where('name', 'counter')->value('count'));
+        } finally {
+            removeSubscriber($subscriber);
+            $connection->table('items')->truncate();
+        }
     }
 
     public function testTransactionClosureDisconnectAbortsPreDisconnectWrites()

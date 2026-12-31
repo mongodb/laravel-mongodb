@@ -1442,12 +1442,11 @@ class Builder extends BaseBuilder
 
         $update = $this->grammar->prepareFieldsForQuery($update);
 
-        $collection = $this->getCollection();
-        $options = $this->inheritConnectionOptions($options);
-
         $wheres = $this->compileWheres();
         $this->assertWritable();
         $wheres = $this->grammar->prepareFieldsForQuery($wheres);
+        $collection = $this->getCollection();
+        $options = $this->inheritConnectionOptions($options);
         // Queryable Encryption forbids multi-document updates, so encrypted
         // collections must use single-document updates. Unmapped collections
         // keep the multi-document behavior. The encrypted fields map is keyed
