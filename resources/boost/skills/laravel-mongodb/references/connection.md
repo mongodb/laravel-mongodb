@@ -61,6 +61,10 @@ $collection = DB::connection('mongodb')->getCollection('logs');
 // note: ->collection() does not exist; use ->table() for the query builder
 ```
 
+## Read and write connections
+
+MongoDB has no separate read and write connections: `usingReadPdo()` and `withoutAffectingStickiness()` throw, and the `PreventStaleDatabaseReads` middleware has no effect. Reads go to the primary unless a [read preference](https://www.mongodb.com/docs/manual/core/read-preference/) says otherwise. To read your own writes from a secondary, use a [causally consistent session](https://www.mongodb.com/docs/manual/core/causal-consistency-read-write-concerns/).
+
 ## Timeouts
 
 ```

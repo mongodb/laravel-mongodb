@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MongoDB\Laravel;
 
+use BadMethodCallException;
+use Closure;
 use Composer\InstalledVersions;
 use Illuminate\Database\Connection as BaseConnection;
 use Illuminate\Database\Events\QueryExecuted;
@@ -150,6 +152,18 @@ class Connection extends BaseConnection
         $query = new Query\Builder($this, $this->getQueryGrammar(), $this->getPostProcessor());
 
         return $query->from($table);
+    }
+
+    /** @internal This method is not supported by MongoDB. */
+    public function usingReadPdo(Closure $callback): mixed
+    {
+        throw new BadMethodCallException('This method is not supported by MongoDB, which has no read and write connections. Use readPreference() on the query to read from a secondary.');
+    }
+
+    /** @internal This method is not supported by MongoDB. */
+    public function withoutAffectingStickiness(Closure $callback): mixed
+    {
+        throw new BadMethodCallException('This method is not supported by MongoDB, which has no read and write connections. Run the callback directly.');
     }
 
     /**
